@@ -22,11 +22,10 @@ export function DeleteSnippet(arg1:string):Promise<main.ActionResult>;
 
 export function EnableSysstat(arg1:string):Promise<main.ActionResult>;
 
-export function EvaluateServerAlerts(arg1:string,arg2:string,arg3:boolean,arg4:main.ServerMetrics):Promise<Array<main.TriggeredAlert>>;
+export function EvaluateServerAlerts(arg1:string,arg2:string,arg3:main.ServerMetrics):Promise<Array<main.TriggeredAlert>>;
 
 export function ExportServersEncrypted(arg1:string):Promise<string>;
 
-export function GetDemoServers():Promise<Array<main.ServerConfig>>;
 
 export function GetDockerLogs(arg1:string,arg2:string):Promise<string>;
 
@@ -116,7 +115,6 @@ export function TestConnection(arg1:main.ServerConfig):Promise<main.ActionResult
 
 export function ToggleCronJob(arg1:string,arg2:number,arg3:boolean):Promise<main.ActionResult>;
 
-export function ToggleDemoOutage(arg1:string):Promise<boolean>;
 
 export function UpdateTraySummary(arg1:number,arg2:number):Promise<void>;
 

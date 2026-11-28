@@ -1,10 +1,11 @@
-module zentradeck
+module nodex
 
 go 1.26.0
 
 require (
 	fyne.io/systray v1.12.2
 	github.com/gen2brain/beeep v0.12.0
+	github.com/skeema/knownhosts v1.3.3
 	github.com/pkg/sftp v1.13.13
 	github.com/wailsapp/wails/v2 v2.17.1
 	github.com/zalando/go-keyring v0.2.8
@@ -48,5 +49,3 @@ require (
 	github.com/wailsapp/go-webview2 v1.0.22 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
-
-// replace github.com/wailsapp/wails/v2 v2.17.1 => C:\Users\olaap\go\pkg\mod

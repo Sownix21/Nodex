@@ -1,4 +1,4 @@
-name: Build & Release ZentraDeck
+name: Build & Release Nodex
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   security-audit:
@@ -61,6 +61,7 @@ jobs:
         env:
           GOFLAGS: -tags=webkit2_41
         run: |
+          go test -tags webkit2_41 ./...
           go vet -tags webkit2_41 ./...
           go install golang.org/x/vuln/cmd/govulncheck@latest
           "$(go env GOPATH)/bin/govulncheck" ./...
@@ -92,7 +93,7 @@ jobs:
       - name: Install Wails CLI & NSIS
         shell: pwsh
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
           $goBin = Join-Path (go env GOPATH) "bin"
           Add-Content -Path $env:GITHUB_PATH -Value $goBin
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
@@ -110,11 +111,12 @@ jobs:
 
           $exe = Get-ChildItem -Path build\bin\*.exe | Where-Object { $_.Name -notlike '*installer*' } | Select-Object -First 1
           if (-not $exe) { throw "Portable executable not found!" }
-          Compress-Archive -Path $exe.FullName -DestinationPath "dist\ZentraDeck-windows-${{ matrix.arch }}-portable.zip" -Force
+          Compress-Archive -Path $exe.FullName -DestinationPath "dist\Nodex-windows-${{ matrix.arch }}-portable.zip" -Force
 
           $inst = Get-ChildItem -Path build\bin\*installer*.exe | Select-Object -First 1
+          if (-not $inst) { throw "Windows setup executable missing" }
           if ($inst) {
-            Copy-Item -Path $inst.FullName -Destination "dist\ZentraDeck-windows-${{ matrix.arch }}-installer.exe" -Force
+            Copy-Item -Path $inst.FullName -Destination "dist\Nodex-windows-${{ matrix.arch }}-installer.exe" -Force
           }
 
       - name: Upload Windows artifacts
@@ -124,6 +126,7 @@ jobs:
           path: dist/*
 
   build-macos:
+    if: github.event_name == 'workflow_dispatch'
     name: macOS (Universal)
     needs: [security-audit]
     runs-on: macos-latest
@@ -145,7 +148,7 @@ jobs:
 
       - name: Install Wails CLI
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Build Portable (.zip) & Installer (.dmg)
@@ -154,11 +157,11 @@ jobs:
           mkdir -p dist dmg_stage
 
           APP_BUNDLE=$(find build/bin -maxdepth 1 -name "*.app" | head -n 1)
-          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" dist/ZentraDeck-macos-universal-portable.zip
+          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" dist/Nodex-macos-universal-portable.zip
 
           cp -R "$APP_BUNDLE" dmg_stage/
           ln -s /Applications dmg_stage/Applications
-          hdiutil create -volname "ZentraDeck" -srcfolder dmg_stage -ov -format UDZO dist/ZentraDeck-macos-universal-installer.dmg
+          hdiutil create -volname "Nodex" -srcfolder dmg_stage -ov -format UDZO dist/Nodex-macos-universal-installer.dmg
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -167,6 +170,7 @@ jobs:
           path: dist/*
 
   build-linux:
+    if: github.event_name == 'workflow_dispatch'
     name: Linux (${{ matrix.arch }})
     needs: [security-audit]
     runs-on: ${{ matrix.runner }}
@@ -200,7 +204,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev pkg-config file desktop-file-utils
-          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
@@ -215,21 +219,21 @@ jobs:
           chmod 755 "$BIN_PATH"
 
           # 1. Portable .tar.gz
-          tar -czf "dist/ZentraDeck-linux-${{ matrix.arch }}-portable.tar.gz" -C build/bin "$BIN_NAME"
+          tar -czf "dist/Nodex-linux-${{ matrix.arch }}-portable.tar.gz" -C build/bin "$BIN_NAME"
 
           VER="${GITHUB_REF_NAME#v}"
           if ! [[ "$VER" =~ ^[0-9] ]]; then VER="0.3.0"; fi
 
-          cat <<'EOF' > pkg_stage/zentradeck.desktop
+          cat <<'EOF' > pkg_stage/nodex.desktop
           [Desktop Entry]
-          Name=ZentraDeck
+          Name=Nodex
           Comment=Lightweight, 100% local Linux Server Command Center over SSH
-          Exec=zentradeck
-          Icon=zentradeck
+          Exec=nodex
+          Icon=nodex
           Terminal=false
           Type=Application
           Categories=System;Network;Monitor;
-          StartupWMClass=zentradeck
+          StartupWMClass=nodex
           EOF
 
           # 2. Native Distro Packages via nFPM (.deb, .rpm, .pkg.tar.zst)
@@ -238,27 +242,27 @@ jobs:
           export BIN_PATH="$BIN_PATH"
 
           cat <<EOF > pkg_stage/nfpm.yaml
-          name: "zentradeck"
+          name: "nodex"
           arch: "${PKG_ARCH}"
           platform: "linux"
           version: "${PKG_VER}"
           section: "utils"
           priority: "optional"
-          maintainer: "Amir Hamrang <https://github.com/CyberRhythm>"
+          maintainer: "Nodex <https://github.com/Sownix21>"
           description: "Lightweight, agentless, 100% local Linux server command center over SSH."
-          homepage: "https://github.com/CyberRhythm/ZentraDeck"
+          homepage: "https://github.com/Sownix21/Nodex"
           license: "MIT"
           contents:
             - src: "${BIN_PATH}"
-              dst: "/usr/bin/zentradeck"
+              dst: "/usr/bin/nodex"
               file_info:
                 mode: 0755
-            - src: "pkg_stage/zentradeck.desktop"
-              dst: "/usr/share/applications/zentradeck.desktop"
+            - src: "pkg_stage/nodex.desktop"
+              dst: "/usr/share/applications/nodex.desktop"
               file_info:
                 mode: 0644
             - src: "build/appicon.png"
-              dst: "/usr/share/icons/hicolor/512x512/apps/zentradeck.png"
+              dst: "/usr/share/icons/hicolor/512x512/apps/nodex.png"
               file_info:
                 mode: 0644
           overrides:
@@ -278,31 +282,31 @@ jobs:
                 - webkit2gtk-4.1
           EOF
 
-          nfpm package --config pkg_stage/nfpm.yaml --packager deb --target "dist/ZentraDeck-linux-${{ matrix.arch }}.deb"
-          nfpm package --config pkg_stage/nfpm.yaml --packager rpm --target "dist/ZentraDeck-linux-${{ matrix.arch }}.rpm"
-          nfpm package --config pkg_stage/nfpm.yaml --packager archlinux --target "dist/ZentraDeck-linux-${{ matrix.arch }}.pkg.tar.zst"
+          nfpm package --config pkg_stage/nfpm.yaml --packager deb --target "dist/Nodex-linux-${{ matrix.arch }}.deb"
+          nfpm package --config pkg_stage/nfpm.yaml --packager rpm --target "dist/Nodex-linux-${{ matrix.arch }}.rpm"
+          nfpm package --config pkg_stage/nfpm.yaml --packager archlinux --target "dist/Nodex-linux-${{ matrix.arch }}.pkg.tar.zst"
 
           # 3. Universal Linux AppImage
-          APPDIR="pkg_stage/ZentraDeck.AppDir"
+          APPDIR="pkg_stage/Nodex.AppDir"
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/512x512/apps"
-          cp "$BIN_PATH" "$APPDIR/usr/bin/zentradeck"
-          chmod 755 "$APPDIR/usr/bin/zentradeck"
-          cp pkg_stage/zentradeck.desktop "$APPDIR/zentradeck.desktop"
-          cp pkg_stage/zentradeck.desktop "$APPDIR/usr/share/applications/zentradeck.desktop"
-          cp build/appicon.png "$APPDIR/zentradeck.png"
+          cp "$BIN_PATH" "$APPDIR/usr/bin/nodex"
+          chmod 755 "$APPDIR/usr/bin/nodex"
+          cp pkg_stage/nodex.desktop "$APPDIR/nodex.desktop"
+          cp pkg_stage/nodex.desktop "$APPDIR/usr/share/applications/nodex.desktop"
+          cp build/appicon.png "$APPDIR/nodex.png"
           cp build/appicon.png "$APPDIR/.DirIcon"
-          cp build/appicon.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/zentradeck.png"
+          cp build/appicon.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/nodex.png"
 
           cat <<'EOF' > "$APPDIR/AppRun"
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "${0}")")"
-          exec "${HERE}/usr/bin/zentradeck" "$@"
+          exec "${HERE}/usr/bin/nodex" "$@"
           EOF
           chmod 755 "$APPDIR/AppRun"
 
           curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.ai_arch }}.AppImage" -o pkg_stage/appimagetool
           chmod +x pkg_stage/appimagetool
-          APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${{ matrix.ai_arch }}" ./pkg_stage/appimagetool "$APPDIR" "dist/ZentraDeck-linux-${{ matrix.arch }}.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${{ matrix.ai_arch }}" ./pkg_stage/appimagetool "$APPDIR" "dist/Nodex-linux-${{ matrix.arch }}.AppImage"
 
           ls -lh dist/
 
@@ -312,9 +316,50 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: dist/*
 
+  build-android:
+    name: Android (Kotlin and Jetpack Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare terminal assets
+        run: npm ci --prefix frontend
+      - name: Build and verify signed APK
+        env:
+          NODEX_KEYSTORE_B64: ${{ secrets.NODEX_KEYSTORE_B64 }}
+          NODEX_KEY_PASSWORD: ${{ secrets.NODEX_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export NODEX_KEYSTORE="$RUNNER_TEMP/nodex.p12"
+          trap 'rm -f "$NODEX_KEYSTORE"' EXIT
+          printf '%s' "$NODEX_KEYSTORE_B64" | base64 --decode > "$NODEX_KEYSTORE"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          gradle -p android :app:assembleRelease
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Nodex-android.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/Nodex-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/Nodex-android.apk
+          if-no-files-found: error
+
   release:
+    permissions:
+      contents: write
     name: Publish GitHub Release
-    needs: [build-windows, build-macos, build-linux]
+    needs: [build-windows, build-android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 

@@ -38,7 +38,6 @@ import { getHistoryStrings, type HistoryStrings } from './historyI18n';
 interface HistoryPanelProps {
   serverId: string;
   serverName: string;
-  isDemo: boolean;
   language: string;
   privacyMode: boolean;
   reportFormat?: string;
@@ -183,7 +182,7 @@ export default function HistoryPanel({
     const h3 = (x: string) => (isMd ? `### ${x}` : `[ ${x} ]`);
 
     const lines: string[] = [
-      h1(`🖥️ ZentraDeck — ${th.title}`),
+      h1(`🖥️ Nodex — ${th.title}`),
       `📌 **${serverName}** | ⏱️ ${range} | 🕒 ${report.generatedAt}`,
       `🛡️ sysstat: ${report.sysstatActive ? '✅ ' + th.sysstatActiveBadge : 'ℹ️ ' + th.sysstatOptionalBadge}`,
       '',
@@ -256,7 +255,7 @@ export default function HistoryPanel({
         }
       }
     }
-    lines.push('', '---', isMd ? '✨ Generated locally by **[ZentraDeck](https://github.com/CyberRhythm/ZentraDeck)** (Zero Telemetry · Open Source)' : '✨ Generated locally by ZentraDeck (Zero Telemetry) — https://github.com/CyberRhythm/ZentraDeck');
+    lines.push('', '---', isMd ? '✨ Generated locally by **[Nodex](https://github.com/Sownix21/Nodex)** (Zero Telemetry · Open Source)' : '✨ Generated locally by Nodex (Zero Telemetry) — https://github.com/Sownix21/Nodex');
     return lines.join('\n');
   }, [report, reportFormat, serverName, range, th, privacyMode]);
 

@@ -1,20 +1,20 @@
 {
   "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "ZentraDeck",
-  "outputfilename": "ZentraDeck",
-  "frontend:install": "npm install",
+  "name": "Nodex",
+  "outputfilename": "Nodex",
+  "frontend:install": "npm ci",
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "author": {
-    "name": "CyberRhythm",
-    "email": "CyberRhythm@users.noreply.github.com"
+    "name": "Sownix21",
+    "email": "Sownix21@users.noreply.github.com"
   },
   "info": {
-    "companyName": "ZentraDeck",
-    "productName": "ZentraDeck",
-    "productVersion": "0.4.1",
-    "copyright": "Copyright (c) 2026 ZentraDeck (MIT License)",
+    "companyName": "Nodex",
+    "productName": "Nodex",
+    "productVersion": "0.5.0",
+    "copyright": "Copyright (c) 2026 Nodex (MIT License)",
     "comments": "Lightweight Open-Source Linux Server Command Center"
   }
 }

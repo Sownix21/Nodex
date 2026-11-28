@@ -30,3 +30,13 @@ servers.enc
 Thumbs.db
 .vscode/
 .idea/
+# Android build and signing outputs
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.p12
+*.keystore
+*.apk

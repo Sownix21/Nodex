@@ -10,13 +10,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	hostdb "github.com/skeema/knownhosts"
+	"hash/crc32"
 	"io"
 	"math"
-	mrand "math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +48,7 @@ type AppSettings struct {
 }
 
 type ServerConfig struct {
+	Fingerprint   string     `json:"fingerprint,omitempty"`
 	ID            string     `json:"id"`
 	Name          string     `json:"name"`
 	Host          string     `json:"host"`
@@ -113,6 +116,8 @@ type CommandOutput struct {
 }
 
 type ServerMetrics struct {
+	CPUReady        bool              `json:"cpuReady"`
+	NetReady        bool              `json:"netReady"`
 	ServerID        string            `json:"serverId"`
 	Online          bool              `json:"online"`
 	Error           string            `json:"error"`
@@ -166,19 +171,6 @@ type netSample struct {
 	when time.Time
 }
 
-type demoState struct {
-	baseCPU    float64
-	baseRAM    float64
-	baseDisk   float64
-	online     bool
-	services   []ServiceInfo
-	processes  []ProcessInfo
-	containers []DockerContainer
-	openPorts  []OpenPort
-	firewall   string
-	uptime     int64
-}
-
 type activeTermRun struct {
 	runID  string
 	cancel context.CancelFunc
@@ -188,26 +180,25 @@ type activeTermRun struct {
 type App struct {
 	ctx          context.Context
 	mu           sync.Mutex
-	dialMu       sync.Mutex
+	dialMu       [16]sync.Mutex
 	termMu       sync.Mutex
 	settings     AppSettings
 	servers      []ServerConfig
 	clients      map[string]*ssh.Client
 	prevCPU      map[string]cpuSample
 	prevNet      map[string]netSample
-	demoStates   map[string]*demoState
 	activeTerm   map[string]*activeTermRun
 	ptyMu        sync.Mutex
 	ptySessions  map[string]*ptySession
 	alertMu      sync.Mutex
 	alertStates  map[string]*serverAlertState
-	demoRules    map[string]AlertRules
 	trayMu       sync.Mutex
 	trayStopCh   chan struct{}
 	trayStopOnce sync.Once
 	trayUpdateFn func(string)
 	windowHidden bool
 	forceQuit    bool
+	vaultErr     error
 	notifIcon    string
 }
 
@@ -243,21 +234,18 @@ func NewApp() *App {
 		clients:     make(map[string]*ssh.Client),
 		prevCPU:     make(map[string]cpuSample),
 		prevNet:     make(map[string]netSample),
-		demoStates:  make(map[string]*demoState),
 		activeTerm:  make(map[string]*activeTermRun),
 		ptySessions: make(map[string]*ptySession),
 		alertStates: make(map[string]*serverAlertState),
-		demoRules:   make(map[string]AlertRules),
 		trayStopCh:  make(chan struct{}),
 	}
-	a.initDemoStates()
 	return a
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	_ = a.loadSettings()
-	_ = a.loadServers()
+	a.vaultErr = a.loadServers()
 	a.initAlertsAndTray()
 }
 
@@ -363,122 +351,19 @@ func (a *App) SaveSettings(s AppSettings) (AppSettings, error) {
 	return s, nil
 }
 
-func (a *App) initDemoStates() {
-	a.demoStates["demo-prod-1"] = &demoState{
-		baseCPU: 24.5, baseRAM: 46.0, baseDisk: 52.4, online: true,
-		uptime:   14*86400 + 6*3600 + 1800,
-		firewall: "active",
-		services: []ServiceInfo{
-			{Name: "nginx.service", Status: "active", SubState: "running", Description: "High performance web server & reverse proxy"},
-			{Name: "docker.service", Status: "active", SubState: "running", Description: "Docker Application Container Engine"},
-			{Name: "postgresql.service", Status: "active", SubState: "running", Description: "PostgreSQL RDBMS Primary"},
-			{Name: "redis-server.service", Status: "active", SubState: "running", Description: "Advanced key-value store"},
-			{Name: "ssh.service", Status: "active", SubState: "running", Description: "OpenBSD Secure Shell server"},
-			{Name: "fail2ban.service", Status: "active", SubState: "running", Description: "Intrusion prevention service"},
-		},
-		processes: []ProcessInfo{
-			{PID: 1420, User: "www-data", CPU: 11.4, Mem: 8.2, Command: "nginx"},
-			{PID: 2108, User: "postgres", CPU: 7.8, Mem: 18.6, Command: "postgres"},
-			{PID: 3042, User: "root", CPU: 4.1, Mem: 9.4, Command: "dockerd"},
-			{PID: 1894, User: "redis", CPU: 1.9, Mem: 5.1, Command: "redis-server"},
-			{PID: 4120, User: "ubuntu", CPU: 1.2, Mem: 3.4, Command: "node"},
-			{PID: 912, User: "root", CPU: 0.4, Mem: 0.8, Command: "sshd"},
-		},
-		containers: []DockerContainer{
-			{ID: "a1b2c3d4e5f6", Name: "api-gateway", Image: "ghcr.io/acme/gateway:2.4", State: "running", Status: "Up 14 days", Ports: "0.0.0.0:8080->8080/tcp"},
-			{ID: "f6e5d4c3b2a1", Name: "web-frontend", Image: "nginx:1.27-alpine", State: "running", Status: "Up 14 days", Ports: "0.0.0.0:443->443/tcp"},
-			{ID: "9a8b7c6d5e4f", Name: "redis-cache", Image: "redis:7.4-alpine", State: "running", Status: "Up 14 days", Ports: "127.0.0.1:6379->6379/tcp"},
-			{ID: "3c4d5e6f7a8b", Name: "worker-cron", Image: "ghcr.io/acme/worker:2.4", State: "exited", Status: "Exited (0) 2 hours ago", Ports: ""},
-		},
-		openPorts: []OpenPort{
-			{Proto: "tcp", Address: "0.0.0.0", Port: "22", Process: "sshd"},
-			{Proto: "tcp", Address: "0.0.0.0", Port: "80", Process: "nginx"},
-			{Proto: "tcp", Address: "0.0.0.0", Port: "443", Process: "nginx"},
-			{Proto: "tcp", Address: "0.0.0.0", Port: "8080", Process: "docker-proxy"},
-			{Proto: "tcp", Address: "127.0.0.1", Port: "5432", Process: "postgres"},
-			{Proto: "tcp", Address: "127.0.0.1", Port: "6379", Process: "redis-server"},
-		},
-	}
-	a.demoStates["demo-db-2"] = &demoState{
-		baseCPU: 61.0, baseRAM: 78.5, baseDisk: 83.2, online: true,
-		uptime:   41*86400 + 2*3600,
-		firewall: "active",
-		services: []ServiceInfo{
-			{Name: "postgresql.service", Status: "active", SubState: "running", Description: "PostgreSQL Replica Node"},
-			{Name: "pgbouncer.service", Status: "active", SubState: "running", Description: "Lightweight connection pooler"},
-			{Name: "backup-agent.service", Status: "failed", SubState: "failed", Description: "Automated S3 Snapshot Worker"},
-			{Name: "node_exporter.service", Status: "active", SubState: "running", Description: "System metrics collector"},
-			{Name: "ssh.service", Status: "active", SubState: "running", Description: "OpenBSD Secure Shell server"},
-		},
-		processes: []ProcessInfo{
-			{PID: 1180, User: "postgres", CPU: 42.6, Mem: 58.4, Command: "postgres"},
-			{PID: 2450, User: "postgres", CPU: 9.2, Mem: 11.2, Command: "pgbouncer"},
-			{PID: 3310, User: "root", CPU: 3.4, Mem: 4.1, Command: "node_exporter"},
-			{PID: 820, User: "root", CPU: 0.3, Mem: 0.6, Command: "sshd"},
-		},
-		containers: []DockerContainer{
-			{ID: "db1122334455", Name: "pg-metrics", Image: "prometheuscommunity/postgres-exporter:latest", State: "running", Status: "Up 41 days", Ports: "127.0.0.1:9187->9187/tcp"},
-		},
-		openPorts: []OpenPort{
-			{Proto: "tcp", Address: "0.0.0.0", Port: "22", Process: "sshd"},
-			{Proto: "tcp", Address: "10.0.0.12", Port: "5432", Process: "postgres"},
-			{Proto: "tcp", Address: "10.0.0.12", Port: "6432", Process: "pgbouncer"},
-			{Proto: "tcp", Address: "127.0.0.1", Port: "9100", Process: "node_exporter"},
-		},
-	}
-	a.demoStates["demo-edge-3"] = &demoState{
-		baseCPU: 12.0, baseRAM: 28.0, baseDisk: 31.0, online: true,
-		uptime:   5*86400 + 11*3600,
-		firewall: "inactive",
-		services: []ServiceInfo{
-			{Name: "caddy.service", Status: "active", SubState: "running", Description: "Caddy Automatic HTTPS Edge Server"},
-			{Name: "wireguard.service", Status: "active", SubState: "exited", Description: "WireGuard VPN Mesh Tunnel"},
-			{Name: "docker.service", Status: "active", SubState: "running", Description: "Container Runtime"},
-			{Name: "ssh.service", Status: "active", SubState: "running", Description: "OpenBSD Secure Shell server"},
-		},
-		processes: []ProcessInfo{
-			{PID: 1054, User: "caddy", CPU: 6.4, Mem: 12.1, Command: "caddy"},
-			{PID: 2012, User: "root", CPU: 2.3, Mem: 7.5, Command: "dockerd"},
-			{PID: 740, User: "root", CPU: 0.2, Mem: 0.9, Command: "sshd"},
-		},
-		containers: []DockerContainer{
-			{ID: "ed9988776655", Name: "uptime-kuma", Image: "louislam/uptime-kuma:1", State: "running", Status: "Up 5 days", Ports: "0.0.0.0:3001->3001/tcp"},
-			{ID: "ed5544332211", Name: "cloudflared", Image: "cloudflare/cloudflared:latest", State: "running", Status: "Up 5 days", Ports: ""},
-		},
-		openPorts: []OpenPort{
-			{Proto: "tcp", Address: "0.0.0.0", Port: "2222", Process: "sshd"},
-			{Proto: "tcp", Address: "0.0.0.0", Port: "443", Process: "caddy"},
-			{Proto: "udp", Address: "0.0.0.0", Port: "51820", Process: "wireguard"},
-			{Proto: "tcp", Address: "0.0.0.0", Port: "3001", Process: "docker-proxy"},
-		},
-	}
-}
-
-func (a *App) GetDemoServers() []ServerConfig {
-	return []ServerConfig{
-		{ID: "demo-prod-1", Name: "EU-Prod-Web-01", Host: "185.204.48.112", Port: 22, Username: "ubuntu", AuthType: "key", Group: "Production", IsDemo: true},
-		{ID: "demo-db-2", Name: "US-Core-DB-02", Host: "45.82.194.29", Port: 22, Username: "postgres", AuthType: "key", Group: "Databases", IsDemo: true},
-		{ID: "demo-edge-3", Name: "DE-Edge-Gateway", Host: "91.107.211.64", Port: 2222, Username: "admin", AuthType: "key", Group: "Edge", IsDemo: true},
-	}
-}
-
-func (a *App) ToggleDemoOutage(serverID string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	st, ok := a.demoStates[serverID]
-	if !ok {
-		return false
-	}
-	st.online = !st.online
-	return st.online
-}
-
 func getVaultDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "ZentraDeck")
+	dir := filepath.Join(base, "Nodex")
+	// Keep an existing installation paired with its OS keychain and host pins.
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		legacy := filepath.Join(base, "ZentraDeck")
+		if info, err := os.Stat(legacy); err == nil && info.IsDir() {
+			return legacy, nil
+		}
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -486,13 +371,13 @@ func getVaultDir() (string, error) {
 }
 
 const (
-	vaultKeyringService = "ZentraDeck"
 	vaultKeyringAccount = "vault-master-key"
 )
 
 var knownHostsMu sync.Mutex
 
 func getOrCreateVaultKey(dir string) ([]byte, error) {
+	vaultKeyringService := filepath.Base(dir)
 	// 1. Prefer OS Keychain (Windows Credential Manager / macOS Keychain / Linux Secret Service)
 	if secret, err := keyring.Get(vaultKeyringService, vaultKeyringAccount); err == nil {
 		if decoded, err := hex.DecodeString(strings.TrimSpace(secret)); err == nil && len(decoded) == 32 {
@@ -509,6 +394,9 @@ func getOrCreateVaultKey(dir string) ([]byte, error) {
 		return data, nil
 	}
 
+	if _, err := os.Stat(filepath.Join(dir, "servers.enc")); !os.IsNotExist(err) {
+		return nil, errors.New("cannot unlock the existing vault with this OS account")
+	}
 	// 3. Generate a fresh 256-bit key and store in OS Keychain (fallback to 0600 file if keyring unavailable)
 	key := make([]byte, 32)
 	if _, err := io.ReadFull(crand.Reader, key); err != nil {
@@ -523,18 +411,15 @@ func getOrCreateVaultKey(dir string) ([]byte, error) {
 	return key, nil
 }
 
-func verifyOrTrustHostKey(hostname string, remote net.Addr, key ssh.PublicKey) error {
-	knownHostsMu.Lock()
-	defer knownHostsMu.Unlock()
-
+func hostDatabase() (string, *hostdb.HostKeyDB, error) {
 	dir, err := getVaultDir()
 	if err != nil {
-		return fmt.Errorf("cannot locate known_hosts directory: %w", err)
+		return "", nil, fmt.Errorf("cannot locate known_hosts directory: %w", err)
 	}
 	appKnownHosts := filepath.Join(dir, "known_hosts")
 	if _, err := os.Stat(appKnownHosts); os.IsNotExist(err) {
 		if err := os.WriteFile(appKnownHosts, []byte{}, 0600); err != nil {
-			return fmt.Errorf("cannot initialize known_hosts: %w", err)
+			return "", nil, fmt.Errorf("cannot initialize known_hosts: %w", err)
 		}
 	}
 
@@ -542,18 +427,34 @@ func verifyOrTrustHostKey(hostname string, remote net.Addr, key ssh.PublicKey) e
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		userKH := filepath.Join(home, ".ssh", "known_hosts")
 		if info, err := os.Stat(userKH); err == nil && !info.IsDir() {
-			if _, parseErr := knownhosts.New(userKH); parseErr == nil {
-				files = append(files, userKH)
-			}
+			files = append(files, userKH)
 		}
 	}
 
-	cb, err := knownhosts.New(files...)
+	db, err := hostdb.NewDB(files...)
+	return appKnownHosts, db, err
+}
+
+func verifyHostKey(pin, hostname string, remote net.Addr, key ssh.PublicKey) error {
+	knownHostsMu.Lock()
+	defer knownHostsMu.Unlock()
+	appKnownHosts, db, err := hostDatabase()
 	if err != nil {
-		return fmt.Errorf("failed to parse known_hosts: %w", err)
+		return err
 	}
+	cb := db.HostKeyCallback()
 
 	err = cb(hostname, remote, key)
+	if pin != "" {
+		var conflict *knownhosts.KeyError
+		if err != nil && !errors.As(err, &conflict) {
+			return err
+		}
+		if got := ssh.FingerprintSHA256(key); got != pin {
+			return fmt.Errorf("SSH host key mismatch. Profile expects %s. Server presented %s (%s)", pin, got, key.Type())
+		}
+		return nil
+	}
 	if err == nil {
 		return nil
 	}
@@ -567,13 +468,13 @@ func verifyOrTrustHostKey(hostname string, remote net.Addr, key ssh.PublicKey) e
 			}
 			fp := ssh.FingerprintSHA256(key)
 			return fmt.Errorf(
-				"SSH host key mismatch for %s (possible MITM attack or rebuilt server). Received %s (%s). If you intentionally reinstalled this server, remove its old entry from %s",
-				knownhosts.Normalize(hostname), key.Type(), fp, conflictFile,
+				"SSH host key mismatch for %s. Received %s (%s). Saved fingerprint %s in %s. Verify the new SHA256 fingerprint in your provider console before setting it in this profile.",
+				knownhosts.Normalize(hostname), key.Type(), fp, ssh.FingerprintSHA256(keyErr.Want[0].Key), conflictFile,
 			)
 		}
 
 		// TOFU (Trust On First Use): record host key for future verification
-		line := knownhosts.Line([]string{knownhosts.Normalize(hostname)}, key)
+		line := hostdb.Line([]string{hostname}, key)
 		f, openErr := os.OpenFile(appKnownHosts, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if openErr != nil {
 			return fmt.Errorf("cannot save host key to known_hosts: %w", openErr)
@@ -652,6 +553,9 @@ func (a *App) loadServers() error {
 }
 
 func (a *App) saveServersLocked() error {
+	if a.vaultErr != nil {
+		return a.vaultErr
+	}
 	dir, err := getVaultDir()
 	if err != nil {
 		return err
@@ -668,7 +572,22 @@ func (a *App) saveServersLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "servers.enc"), enc, 0600)
+	tmp, err := os.CreateTemp(dir, ".inventory-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.Write(enc); err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, "servers.enc"))
 }
 
 func newID() string {
@@ -701,14 +620,17 @@ func mergeExistingSecrets(incoming, existing ServerConfig) ServerConfig {
 	return incoming
 }
 
-func (a *App) GetServers() []ServerConfig {
+func (a *App) GetServers() ([]ServerConfig, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.vaultErr != nil {
+		return nil, a.vaultErr
+	}
 	out := make([]ServerConfig, len(a.servers))
 	for i, s := range a.servers {
 		out[i] = sanitizeServer(s)
 	}
-	return out
+	return out, nil
 }
 
 func (a *App) SaveServer(cfg ServerConfig) (ServerConfig, error) {
@@ -936,22 +858,53 @@ func buildSSHConfig(cfg ServerConfig) (*ssh.ClientConfig, error) {
 		auths = append(auths, ssh.Password(cfg.Password))
 	}
 
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	knownHostsMu.Lock()
+	_, db, err := hostDatabase()
+	knownHostsMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var algorithms []string
+	if cfg.Fingerprint == "" {
+		supported := ssh.SupportedAlgorithms().HostKeys
+		for _, alg := range db.HostKeyAlgorithms(addr) {
+			if slices.Contains(supported, alg) {
+				algorithms = append(algorithms, alg)
+			}
+		}
+		if len(algorithms) > 0 {
+			for _, alg := range supported {
+				if !slices.Contains(algorithms, alg) {
+					algorithms = append(algorithms, alg)
+				}
+			}
+		}
+	}
 	return &ssh.ClientConfig{
-		User:            cfg.Username,
-		Auth:            auths,
-		HostKeyCallback: verifyOrTrustHostKey,
-		Timeout:         10 * time.Second,
+		HostKeyAlgorithms: algorithms,
+		User:              cfg.Username,
+		Auth:              auths,
+		HostKeyCallback: func(host string, addr net.Addr, key ssh.PublicKey) error {
+			return verifyHostKey(strings.TrimSpace(cfg.Fingerprint), host, addr, key)
+		},
+		Timeout: 10 * time.Second,
 	}, nil
 }
 
 func dialSSH(cfg ServerConfig) (*ssh.Client, error) {
+	cfg.Host = strings.Trim(strings.TrimSpace(cfg.Host), "[]")
 	sshCfg, err := buildSSHConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	if !cfg.UseProxy {
-		return ssh.Dial("tcp", addr, sshCfg)
+		conn, err := net.DialTimeout("tcp", addr, sshCfg.Timeout)
+		if err != nil {
+			return nil, err
+		}
+		return handshake(conn, addr, sshCfg)
 	}
 
 	pHost := strings.TrimSpace(cfg.ProxyHost)
@@ -974,15 +927,23 @@ func dialSSH(cfg ServerConfig) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid SOCKS5 proxy: %w", err)
 	}
-	conn, err := dialer.Dial("tcp", addr)
+	ctx, cancel := context.WithTimeout(context.Background(), sshCfg.Timeout)
+	defer cancel()
+	conn, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("SOCKS5 dial failed: %w", err)
 	}
+	return handshake(conn, addr, sshCfg)
+}
+
+func handshake(conn net.Conn, addr string, sshCfg *ssh.ClientConfig) (*ssh.Client, error) {
+	_ = conn.SetDeadline(time.Now().Add(sshCfg.Timeout))
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, sshCfg)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
@@ -995,8 +956,9 @@ func (a *App) getClient(cfg ServerConfig) (*ssh.Client, error) {
 		return existing, nil
 	}
 
-	a.dialMu.Lock()
-	defer a.dialMu.Unlock()
+	lock := &a.dialMu[crc32.ChecksumIEEE([]byte(cfg.ID))%uint32(len(a.dialMu))]
+	lock.Lock()
+	defer lock.Unlock()
 
 	a.mu.Lock()
 	existing, ok = a.clients[cfg.ID]
@@ -1010,6 +972,12 @@ func (a *App) getClient(cfg ServerConfig) (*ssh.Client, error) {
 		return nil, err
 	}
 	a.mu.Lock()
+	current := slices.IndexFunc(a.servers, func(s ServerConfig) bool { return s.ID == cfg.ID })
+	if current < 0 || a.servers[current] != cfg {
+		a.mu.Unlock()
+		client.Close()
+		return nil, errors.New("host profile changed during connection")
+	}
 	a.clients[cfg.ID] = client
 	a.mu.Unlock()
 	return client, nil
@@ -1029,12 +997,8 @@ func (a *App) runSSHCommand(cfg ServerConfig, cmd string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := execOnce(client, cmd)
-	if err != nil && !isExitError(err) {
-		// Only transport/session failures justify dropping the shared client
-		// and retrying. A non-zero command exit status is a normal result:
-		// the connection is still healthy, and dropping it would kill any
-		// PTY/SFTP sessions riding the same client and re-run the command.
+	session, err := client.NewSession()
+	if err != nil {
 		a.dropClientIfMatch(cfg.ID, client)
 		client, err = a.getClient(cfg)
 		if err != nil {
@@ -1042,7 +1006,10 @@ func (a *App) runSSHCommand(cfg ServerConfig, cmd string) (string, error) {
 		}
 		return execOnce(client, cmd)
 	}
-	return out, err
+	defer session.Close()
+	// Once submitted, replaying a command after a transport failure can run it twice.
+	out, err := session.CombinedOutput(cmd)
+	return string(out), err
 }
 
 // isExitError reports whether err is a normal non-zero command exit status
@@ -1118,11 +1085,6 @@ echo "===SVC==="; if command -v systemctl >/dev/null 2>&1; then systemctl list-u
 `
 
 func (a *App) findServer(id string) (ServerConfig, bool) {
-	for _, s := range a.GetDemoServers() {
-		if s.ID == id {
-			return s, true
-		}
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, s := range a.servers {
@@ -1142,9 +1104,6 @@ func (a *App) GetServerMetrics(serverID string) ServerMetrics {
 			Disks:     []DiskMetric{}, Services: []ServiceInfo{}, Processes: []ProcessInfo{},
 			Containers: []DockerContainer{}, OpenPorts: []OpenPort{}, HealthIssues: []string{},
 		}
-	}
-	if cfg.IsDemo {
-		return a.buildDemoMetrics(cfg)
 	}
 
 	start := time.Now()
@@ -1229,7 +1188,8 @@ func (a *App) parseMetrics(serverID, raw string) ServerMetrics {
 		fields := strings.Fields(v[0])
 		if len(fields) >= 5 {
 			var total, idle uint64
-			for i := 1; i < len(fields); i++ {
+			// Guest ticks are included in user and nice.
+			for i := 1; i < len(fields) && i <= 8; i++ {
 				val, _ := strconv.ParseUint(fields[i], 10, 64)
 				total += val
 				if i == 4 || i == 5 {
@@ -1241,13 +1201,12 @@ func (a *App) parseMetrics(serverID, raw string) ServerMetrics {
 			a.prevCPU[serverID] = cpuSample{total: total, idle: idle}
 			a.mu.Unlock()
 
-			if hasPrev && total > prev.total {
+			if hasPrev && total > prev.total && idle >= prev.idle && idle-prev.idle <= total-prev.total {
+				m.CPUReady = true
 				dTotal := float64(total - prev.total)
 				dIdle := float64(idle - prev.idle)
 				m.CPUPercent = round1(clamp(((dTotal-dIdle)/dTotal)*100, 0, 100))
-			} else {
-				est := (m.Load1 / float64(m.CPUCores)) * 100
-				m.CPUPercent = round1(clamp(est, 0, 100))
+
 			}
 		}
 	}
@@ -1336,6 +1295,7 @@ func (a *App) parseMetrics(serverID, raw string) ServerMetrics {
 		if hasPrev {
 			dt := now.Sub(prev.when).Seconds()
 			if dt > 0.2 && totalRx >= prev.rx && totalTx >= prev.tx {
+				m.NetReady = true
 				m.NetRxKBps = round1(float64(totalRx-prev.rx) / 1024.0 / dt)
 				m.NetTxKBps = round1(float64(totalTx-prev.tx) / 1024.0 / dt)
 			}
@@ -1451,73 +1411,6 @@ func (a *App) parseMetrics(serverID, raw string) ServerMetrics {
 	return m
 }
 
-func (a *App) buildDemoMetrics(cfg ServerConfig) ServerMetrics {
-	a.mu.Lock()
-	st := a.demoStates[cfg.ID]
-	if st == nil {
-		st = &demoState{baseCPU: 20, baseRAM: 40, baseDisk: 45, online: true, uptime: 86400, firewall: "active"}
-		a.demoStates[cfg.ID] = st
-	}
-	st.uptime += 2
-	online := st.online
-	svcs := make([]ServiceInfo, len(st.services))
-	copy(svcs, st.services)
-	procs := make([]ProcessInfo, len(st.processes))
-	for i, p := range st.processes {
-		p.CPU = round1(clamp(p.CPU+(mrand.Float64()*2.6-1.3), 0.1, 95))
-		procs[i] = p
-	}
-	ctrs := make([]DockerContainer, len(st.containers))
-	copy(ctrs, st.containers)
-	ports := make([]OpenPort, len(st.openPorts))
-	copy(ports, st.openPorts)
-	fw := st.firewall
-	baseCPU, baseRAM, baseDisk, uptime := st.baseCPU, st.baseRAM, st.baseDisk, st.uptime
-	a.mu.Unlock()
-
-	if !online {
-		return ServerMetrics{
-			ServerID: cfg.ID, Online: false,
-			Error:     "Connection timed out: dial tcp " + cfg.Host + ": i/o timeout",
-			Timestamp: time.Now().Format("15:04:05"), Hostname: cfg.Name,
-			Disks: []DiskMetric{}, Services: []ServiceInfo{}, Processes: []ProcessInfo{},
-			Containers: []DockerContainer{}, OpenPorts: []OpenPort{}, HealthIssues: []string{},
-		}
-	}
-
-	cpu := round1(clamp(baseCPU+(mrand.Float64()*14-7), 3, 98))
-	ram := round1(clamp(baseRAM+(mrand.Float64()*4-2), 10, 96))
-	disk := round1(clamp(baseDisk+(mrand.Float64()*0.2-0.1), 5, 99))
-
-	ramTotal, diskTotal, osName, kernel, cores := 16.0, 160.0, "Ubuntu 24.04.2 LTS", "6.8.0-49-generic", 4
-	if cfg.ID == "demo-db-2" {
-		ramTotal, diskTotal, osName, kernel, cores = 32.0, 500.0, "Debian GNU/Linux 12 (bookworm)", "6.1.0-27-amd64", 8
-	} else if cfg.ID == "demo-edge-3" {
-		ramTotal, diskTotal, osName, kernel, cores = 4.0, 80.0, "AlmaLinux 9.5 (Teal Serval)", "5.14.0-503.el9.x86_64", 2
-	}
-
-	m := ServerMetrics{
-		ServerID: cfg.ID, Online: true, Timestamp: time.Now().Format("15:04:05"),
-		LatencyMs: int64(18 + mrand.IntN(22)), Hostname: strings.ToLower(cfg.Name),
-		OS: osName, Kernel: kernel, Uptime: formatUptime(uptime),
-		CPUPercent: cpu, CPUCores: cores,
-		Load1: round2((cpu / 100.0) * float64(cores)), Load5: round2((baseCPU / 100.0) * float64(cores)),
-		Load15:     round2(((baseCPU * 0.9) / 100.0) * float64(cores)),
-		RAMTotalGB: ramTotal, RAMUsedGB: round2(ramTotal * ram / 100.0), RAMPercent: ram,
-		SwapTotalGB: 4.0, SwapUsedGB: round2(4.0 * clamp(ram-65, 0, 35) / 100.0), SwapPercent: round1(clamp(ram-65, 0, 35)),
-		NetRxKBps: round1(85 + mrand.Float64()*620), NetTxKBps: round1(40 + mrand.Float64()*380),
-		DiskPercent: disk, DiskUsedGB: round2(diskTotal * disk / 100.0), DiskTotalGB: diskTotal,
-		Disks: []DiskMetric{
-			{Mount: "/", TotalGB: diskTotal, UsedGB: round2(diskTotal * disk / 100.0), Percent: disk},
-			{Mount: "/var/log", TotalGB: 20, UsedGB: 4.8, Percent: 24.0},
-		},
-		Services: svcs, Processes: procs, DockerAvailable: true,
-		Containers: ctrs, OpenPorts: ports, FirewallStatus: fw, HealthIssues: []string{},
-	}
-	calculateHealth(&m)
-	return m
-}
-
 func (a *App) ControlService(serverID, serviceName, action string) ActionResult {
 	if !validServiceName.MatchString(serviceName) {
 		return ActionResult{Success: false, Message: "invalid_service_name"}
@@ -1528,25 +1421,6 @@ func (a *App) ControlService(serverID, serviceName, action string) ActionResult 
 	cfg, ok := a.findServer(serverID)
 	if !ok {
 		return ActionResult{Success: false, Message: "server_not_found"}
-	}
-	if cfg.IsDemo {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if st, exists := a.demoStates[serverID]; exists {
-			for i := range st.services {
-				if st.services[i].Name == serviceName {
-					if action == "stop" {
-						st.services[i].Status = "inactive"
-						st.services[i].SubState = "dead"
-					} else {
-						st.services[i].Status = "active"
-						st.services[i].SubState = "running"
-					}
-					return ActionResult{Success: true, Message: fmt.Sprintf("%s (%s)", serviceName, action)}
-				}
-			}
-		}
-		return ActionResult{Success: false, Message: "service_not_found"}
 	}
 
 	cmd := fmt.Sprintf("systemctl %s %s 2>&1 || sudo -n systemctl %s %s 2>&1", action, serviceName, action, serviceName)
@@ -1569,16 +1443,6 @@ func (a *App) GetServiceLogs(serverID, serviceName string) (string, error) {
 	if !ok {
 		return "", errors.New("server not found")
 	}
-	if cfg.IsDemo {
-		now := time.Now().Format("Jan 02 15:04:05")
-		return fmt.Sprintf(
-			"%s %s systemd[1]: Starting %s...\n%s %s %s[1842]: Worker pool initialized\n%s %s %s[1842]: Health check passed (1.4ms)\n%s %s systemd[1]: Started %s.",
-			now, cfg.Name, serviceName,
-			now, cfg.Name, strings.TrimSuffix(serviceName, ".service"),
-			now, cfg.Name, strings.TrimSuffix(serviceName, ".service"),
-			now, cfg.Name, serviceName,
-		), nil
-	}
 	cmd := fmt.Sprintf("journalctl -u %s -n 40 --no-pager 2>&1 || sudo -n journalctl -u %s -n 40 --no-pager 2>&1", serviceName, serviceName)
 	return a.runSSHCommand(cfg, cmd)
 }
@@ -1590,26 +1454,6 @@ func (a *App) KillProcess(serverID string, pid int, force bool) ActionResult {
 	cfg, ok := a.findServer(serverID)
 	if !ok {
 		return ActionResult{Success: false, Message: "server_not_found"}
-	}
-	if cfg.IsDemo {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if st, exists := a.demoStates[serverID]; exists {
-			filtered := make([]ProcessInfo, 0, len(st.processes))
-			found := false
-			for _, p := range st.processes {
-				if p.PID == pid {
-					found = true
-					continue
-				}
-				filtered = append(filtered, p)
-			}
-			st.processes = filtered
-			if found {
-				return ActionResult{Success: true, Message: fmt.Sprintf("PID %d terminated", pid)}
-			}
-		}
-		return ActionResult{Success: false, Message: "process not found"}
 	}
 
 	sig := "15"
@@ -1639,25 +1483,6 @@ func (a *App) ControlDocker(serverID, containerID, action string) ActionResult {
 	if !ok {
 		return ActionResult{Success: false, Message: "server_not_found"}
 	}
-	if cfg.IsDemo {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if st, exists := a.demoStates[serverID]; exists {
-			for i := range st.containers {
-				if st.containers[i].ID == containerID || st.containers[i].Name == containerID {
-					if action == "stop" {
-						st.containers[i].State = "exited"
-						st.containers[i].Status = "Exited (0) just now"
-					} else {
-						st.containers[i].State = "running"
-						st.containers[i].Status = "Up Less than a minute"
-					}
-					return ActionResult{Success: true, Message: fmt.Sprintf("%s (%s)", st.containers[i].Name, action)}
-				}
-			}
-		}
-		return ActionResult{Success: false, Message: "container not found"}
-	}
 
 	cmd := fmt.Sprintf("docker %s %s 2>&1 || sudo -n docker %s %s 2>&1", action, containerID, action, containerID)
 	out, err := a.runSSHCommand(cfg, cmd)
@@ -1678,13 +1503,6 @@ func (a *App) GetDockerLogs(serverID, containerID string) (string, error) {
 	cfg, ok := a.findServer(serverID)
 	if !ok {
 		return "", errors.New("server not found")
-	}
-	if cfg.IsDemo {
-		now := time.Now().Format("2006-01-02T15:04:05Z")
-		return fmt.Sprintf(
-			"%s [INFO] Container %s initialized\n%s [INFO] Listening on configured network interface\n%s [INFO] Health probe 200 OK (2.1ms)\n%s [INFO] Ready to accept traffic",
-			now, containerID, now, now, now,
-		), nil
 	}
 	cmd := fmt.Sprintf("docker logs --tail 60 %s 2>&1 || sudo -n docker logs --tail 60 %s 2>&1", containerID, containerID)
 	return a.runSSHCommand(cfg, cmd)
@@ -1772,24 +1590,6 @@ func (a *App) StartQuickCommand(serverID, runID, command string) ActionResult {
 		}()
 
 		start := time.Now()
-		if cfg.IsDemo {
-			lines := demoCommandLines(cfg, command)
-			for i, line := range lines {
-				select {
-				case <-ctx.Done():
-					emitDone(false, time.Since(start).Milliseconds(), "[cancelled]")
-					return
-				case <-time.After(140 * time.Millisecond):
-					if i > 0 {
-						emitChunk("\n" + line)
-					} else {
-						emitChunk(line)
-					}
-				}
-			}
-			emitDone(true, time.Since(start).Milliseconds(), "")
-			return
-		}
 
 		client, err := a.getClient(cfg)
 		if err != nil {
@@ -1877,49 +1677,6 @@ func (a *App) StartQuickCommand(serverID, runID, command string) ActionResult {
 	return ActionResult{Success: true, Message: "started"}
 }
 
-func demoCommandLines(cfg ServerConfig, command string) []string {
-	low := strings.ToLower(command)
-	switch {
-	case strings.Contains(low, "apt") && strings.Contains(low, "update"):
-		return []string{
-			"Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease",
-			"Get:2 http://security.ubuntu.com/ubuntu noble-security InRelease [126 kB]",
-			"Get:3 http://archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]",
-			"Fetched 252 kB in 1s (310 kB/s)",
-			"Reading package lists... Done",
-			"All packages are up to date.",
-		}
-	case low == "whoami":
-		return []string{cfg.Username}
-	case low == "hostname":
-		return []string{strings.ToLower(cfg.Name)}
-	case low == "uname -a":
-		return []string{"Linux " + strings.ToLower(cfg.Name) + " 6.8.0-49-generic #49-Ubuntu SMP x86_64 GNU/Linux"}
-	case low == "uptime":
-		return []string{time.Now().Format("15:04:05") + " up 14 days, 6:32, 1 user, load average: 0.42, 0.38, 0.35"}
-	case low == "free -h":
-		return []string{
-			"               total        used        free      shared  buff/cache   available",
-			"Mem:            16Gi       7.3Gi       5.2Gi       148Mi       3.5Gi       8.4Gi",
-			"Swap:          4.0Gi          0B       4.0Gi",
-		}
-	case low == "df -h":
-		return []string{
-			"Filesystem      Size  Used Avail Use% Mounted on",
-			"/dev/sda1       160G   84G   76G  53% /",
-			"/dev/sda2        20G  4.8G   15G  24% /var/log",
-		}
-	case strings.HasPrefix(low, "ls"):
-		return []string{
-			"drwxr-xr-x 4 " + cfg.Username + " " + cfg.Username + " 4096 Nov 22 08:10 .",
-			"-rw-r--r-- 1 " + cfg.Username + " " + cfg.Username + "  812 Nov 20 14:22 docker-compose.yml",
-			"drwxr-xr-x 2 " + cfg.Username + " " + cfg.Username + " 4096 Nov 21 19:05 scripts",
-		}
-	default:
-		return []string{"[demo sandbox] executed: " + command}
-	}
-}
-
 func (a *App) RunQuickCommand(serverID, command string) CommandOutput {
 	command = strings.TrimSpace(command)
 	if command == "" {
@@ -1930,13 +1687,6 @@ func (a *App) RunQuickCommand(serverID, command string) CommandOutput {
 		return CommandOutput{Success: false, Output: "server not found"}
 	}
 	start := time.Now()
-	if cfg.IsDemo {
-		return CommandOutput{
-			Success:    true,
-			Output:     strings.Join(demoCommandLines(cfg, command), "\n"),
-			DurationMs: time.Since(start).Milliseconds() + 14,
-		}
-	}
 	out, err := a.runSSHCommand(cfg, "export DEBIAN_FRONTEND=noninteractive; "+command)
 	ms := time.Since(start).Milliseconds()
 	if err != nil {
@@ -1952,23 +1702,6 @@ func (a *App) RebootServer(serverID string) ActionResult {
 	cfg, ok := a.findServer(serverID)
 	if !ok {
 		return ActionResult{Success: false, Message: "server_not_found"}
-	}
-	if cfg.IsDemo {
-		a.mu.Lock()
-		if st, exists := a.demoStates[serverID]; exists {
-			st.online = false
-			st.uptime = 0
-		}
-		a.mu.Unlock()
-		go func(id string) {
-			time.Sleep(5 * time.Second)
-			a.mu.Lock()
-			if st, exists := a.demoStates[id]; exists {
-				st.online = true
-			}
-			a.mu.Unlock()
-		}(serverID)
-		return ActionResult{Success: true, Message: "Demo server rebooting (back in 5s)"}
 	}
 
 	cmd := "nohup sh -c 'sleep 1 && (reboot || sudo -n reboot)' >/dev/null 2>&1 &"

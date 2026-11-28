@@ -3,11 +3,9 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
-	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -71,36 +69,13 @@ type ScheduledTasksReport struct {
 	Error       string             `json:"error"`
 }
 
-const cronDisabledPrefix = "# [ZentraDeck-Disabled] "
-
-var (
-	demoCronMu   sync.Mutex
-	demoCronData = map[string][]string{}
-)
-
-func initDemoCronIfNeeded(serverID string) []string {
-	if lines, ok := demoCronData[serverID]; ok {
-		return lines
-	}
-	lines := []string{
-		"# Nightly PostgreSQL backup",
-		"0 3 * * * /usr/local/bin/pg_backup.sh >> /var/log/pg_backup.log 2>&1",
-		"# Clean unused Docker images every Sunday",
-		"30 4 * * 0 docker system prune -af --filter \"until=168h\"",
-		"# Health check ping every 5 minutes",
-		"*/5 * * * * /opt/scripts/healthcheck.sh",
-		cronDisabledPrefix + "0 1 * * * /opt/scripts/legacy_sync.sh",
-	}
-	demoCronData[serverID] = lines
-	return lines
-}
+const cronDisabledPrefix = "# [Nodex-Disabled] "
 
 // ==============================================================================
 // 1-Click Security & SSL Audit (Zero Outbound HTTP, Pure SSH)
 // ==============================================================================
 
 func (a *App) GetSecurityAudit(serverID string) SecurityAuditReport {
-	defer debug.FreeOSMemory()
 
 	rep := SecurityAuditReport{
 		ServerID:    serverID,
@@ -113,10 +88,6 @@ func (a *App) GetSecurityAudit(serverID string) SecurityAuditReport {
 	if !ok {
 		rep.Error = "server_not_found"
 		return rep
-	}
-
-	if cfg.IsDemo {
-		return buildDemoSecurityAudit(cfg)
 	}
 
 	script := `LC_ALL=C sh -c '
@@ -380,48 +351,6 @@ func scoreToGrade(score int) string {
 	}
 }
 
-func buildDemoSecurityAudit(cfg ServerConfig) SecurityAuditReport {
-	now := time.Now()
-	lower := strings.ToLower(cfg.ID + " " + cfg.Name)
-	if strings.Contains(lower, "2") || strings.Contains(lower, "db") || strings.Contains(lower, "staging") {
-		return SecurityAuditReport{
-			ServerID:    cfg.ID,
-			Score:       95,
-			Grade:       "A",
-			GeneratedAt: now.Format("2006-01-02 15:04:05"),
-			Checks: []SecurityCheckItem{
-				{ID: "ssh_root", Status: "pass", Points: 20, MaxPts: 20, Value: "no"},
-				{ID: "ssh_pass", Status: "pass", Points: 20, MaxPts: 20, Value: "disabled (key-only)"},
-				{ID: "fail2ban", Status: "pass", Points: 15, MaxPts: 15, Value: "active"},
-				{ID: "firewall", Status: "pass", Points: 15, MaxPts: 15, Value: "ufw"},
-				{ID: "updates", Status: "warn", Points: 10, MaxPts: 15, Value: "1 pending", FixHint: "sudo apt update && sudo apt upgrade -y"},
-				{ID: "ssl_expiry", Status: "pass", Points: 15, MaxPts: 15, Value: "all valid"},
-			},
-			Certs: []SSLCertInfo{
-				{Domain: "db-internal.example.com", Path: "/etc/letsencrypt/live/db-internal.example.com/fullchain.pem", ExpiresAt: now.AddDate(0, 0, 74).Format("2006-01-02"), DaysLeft: 74, Status: "ok"},
-			},
-		}
-	}
-	return SecurityAuditReport{
-		ServerID:    cfg.ID,
-		Score:       72,
-		Grade:       "C",
-		GeneratedAt: now.Format("2006-01-02 15:04:05"),
-		Checks: []SecurityCheckItem{
-			{ID: "ssh_root", Status: "pass", Points: 20, MaxPts: 20, Value: "prohibit-password"},
-			{ID: "ssh_pass", Status: "warn", Points: 5, MaxPts: 20, Value: "yes", FixHint: "Set PasswordAuthentication no in /etc/ssh/sshd_config"},
-			{ID: "fail2ban", Status: "pass", Points: 15, MaxPts: 15, Value: "active"},
-			{ID: "firewall", Status: "pass", Points: 15, MaxPts: 15, Value: "ufw"},
-			{ID: "updates", Status: "warn", Points: 10, MaxPts: 15, Value: "3 pending", FixHint: "sudo apt update && sudo apt upgrade -y"},
-			{ID: "ssl_expiry", Status: "warn", Points: 7, MaxPts: 15, Value: "1 expiring <30d", FixHint: "Run sudo certbot renew --dry-run"},
-		},
-		Certs: []SSLCertInfo{
-			{Domain: "api.zentradeck.demo", Path: "/etc/letsencrypt/live/api.zentradeck.demo/fullchain.pem", ExpiresAt: now.AddDate(0, 0, 12).Format("2006-01-02"), DaysLeft: 12, Status: "expiring"},
-			{Domain: "zentradeck.demo", Path: "/etc/letsencrypt/live/zentradeck.demo/fullchain.pem", ExpiresAt: now.AddDate(0, 0, 68).Format("2006-01-02"), DaysLeft: 68, Status: "ok"},
-		},
-	}
-}
-
 // ==============================================================================
 // Visual Cron Job & Systemd Timers Manager
 // ==============================================================================
@@ -492,7 +421,6 @@ func splitCronExpr(line string) (string, string, bool) {
 }
 
 func (a *App) GetScheduledTasks(serverID string) ScheduledTasksReport {
-	defer debug.FreeOSMemory()
 
 	rep := ScheduledTasksReport{
 		ServerID:    serverID,
@@ -504,21 +432,6 @@ func (a *App) GetScheduledTasks(serverID string) ScheduledTasksReport {
 	cfg, ok := a.findServer(serverID)
 	if !ok {
 		rep.Error = "server_not_found"
-		return rep
-	}
-
-	if cfg.IsDemo {
-		demoCronMu.Lock()
-		lines := initDemoCronIfNeeded(serverID)
-		raw := strings.Join(lines, "\n")
-		demoCronMu.Unlock()
-		rep.CronJobs = parseUserCronLines(raw)
-		rep.Timers = []SystemdTimerItem{
-			{Unit: "certbot.timer", NextRun: "in 6h 14m", LastRun: "5h 45m ago", Activates: "certbot.service", Active: true},
-			{Unit: "sysstat-collect.timer", NextRun: "in 4m 12s", LastRun: "5m 48s ago", Activates: "sysstat-collect.service", Active: true},
-			{Unit: "apt-daily-upgrade.timer", NextRun: "in 11h 20m", LastRun: "12h 40m ago", Activates: "apt-daily-upgrade.service", Active: true},
-			{Unit: "logrotate.timer", NextRun: "in 7h 50m", LastRun: "16h 10m ago", Activates: "logrotate.service", Active: true},
-		}
 		return rep
 	}
 
@@ -575,14 +488,6 @@ systemctl list-timers --all --no-pager --no-legend 2>/dev/null | head -n 30 || t
 }
 
 func (a *App) readRawUserCrontab(cfg ServerConfig) ([]string, error) {
-	if cfg.IsDemo {
-		demoCronMu.Lock()
-		defer demoCronMu.Unlock()
-		src := initDemoCronIfNeeded(cfg.ID)
-		cp := make([]string, len(src))
-		copy(cp, src)
-		return cp, nil
-	}
 	out, err := a.runSSHCommand(cfg, "crontab -l 2>/dev/null || true")
 	if err != nil {
 		// The '|| true' suffix guarantees the shell itself exits 0, so err
@@ -601,12 +506,6 @@ func (a *App) readRawUserCrontab(cfg ServerConfig) ([]string, error) {
 }
 
 func (a *App) writeRawUserCrontab(cfg ServerConfig, lines []string) error {
-	if cfg.IsDemo {
-		demoCronMu.Lock()
-		demoCronData[cfg.ID] = lines
-		demoCronMu.Unlock()
-		return nil
-	}
 	payload := strings.Join(lines, "\n") + "\n"
 	b64 := base64.StdEncoding.EncodeToString([]byte(payload))
 	cmd := fmt.Sprintf("printf '%%s' '%s' | base64 -d | crontab -", b64)

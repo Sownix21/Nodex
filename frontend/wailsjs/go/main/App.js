@@ -42,17 +42,14 @@ export function EnableSysstat(arg1) {
   return window['go']['main']['App']['EnableSysstat'](arg1);
 }
 
-export function EvaluateServerAlerts(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['EvaluateServerAlerts'](arg1, arg2, arg3, arg4);
+export function EvaluateServerAlerts(arg1, arg2, arg3) {
+  return window['go']['main']['App']['EvaluateServerAlerts'](arg1, arg2, arg3);
 }
 
 export function ExportServersEncrypted(arg1) {
   return window['go']['main']['App']['ExportServersEncrypted'](arg1);
 }
 
-export function GetDemoServers() {
-  return window['go']['main']['App']['GetDemoServers']();
-}
 
 export function GetDockerLogs(arg1, arg2) {
   return window['go']['main']['App']['GetDockerLogs'](arg1, arg2);
@@ -230,9 +227,6 @@ export function ToggleCronJob(arg1, arg2, arg3) {
   return window['go']['main']['App']['ToggleCronJob'](arg1, arg2, arg3);
 }
 
-export function ToggleDemoOutage(arg1) {
-  return window['go']['main']['App']['ToggleDemoOutage'](arg1);
-}
 
 export function UpdateTraySummary(arg1, arg2) {
   return window['go']['main']['App']['UpdateTraySummary'](arg1, arg2);

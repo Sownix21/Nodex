@@ -21,8 +21,6 @@ interface ErrorCopy {
   proxyHint: string;
   resetTitle: string;
   resetHint: string;
-  demoOutageTitle: string;
-  demoOutageHint: string;
   genericTitle: string;
   genericHint: string;
   techDetailsLabel: string;
@@ -40,13 +38,11 @@ const EN: ErrorCopy = {
   authTitle: 'SSH authentication failed',
   authHint: 'The server rejected your credentials. Verify the username, password, or SSH private key and passphrase.',
   hostKeyTitle: 'SSH host key mismatch (Blocked for safety)',
-  hostKeyHint: 'The server fingerprint changed since your last login. Verify if the OS was reinstalled before updating known_hosts.',
+  hostKeyHint: 'Check the presented fingerprint against your provider console. For a verified replacement, set the fingerprint in Edit server → Host key verification.',
   proxyTitle: 'SOCKS5 proxy connection failed',
   proxyHint: 'Could not reach the server through the configured SOCKS5 proxy. Verify the proxy address, port, and login.',
   resetTitle: 'Connection closed by remote server',
   resetHint: 'The remote host closed the connection unexpectedly (possible Fail2ban block, SSH rate limit, or server reboot).',
-  demoOutageTitle: 'Simulated outage active',
-  demoOutageHint: 'This demo server is intentionally offline for testing alerts. Click "Restore Server" to bring it back online.',
   genericTitle: 'Unable to reach server',
   genericHint: 'Check the server status, SSH settings, and network connection.',
   techDetailsLabel: 'Technical details',
@@ -69,8 +65,6 @@ const FA: ErrorCopy = {
   proxyHint: 'اتصال به پراکسی SOCKS5 تنظیم‌شده برای این سرور برقرار نشد. آدرس، پورت و اطلاعات ورود پراکسی را بررسی کنید.',
   resetTitle: 'اتصال از سمت سرور بسته شد',
   resetHint: 'سرور اتصال را به‌طور ناگهانی قطع کرد (احتمال محدودیت Fail2ban، ری‌استارت سرور یا قطع لحظه‌ای شبکه).',
-  demoOutageTitle: 'قطعی شبیه‌سازی‌شده فعال است',
-  demoOutageHint: 'این سرور آزمایشی برای تست هشدارها آفلاین شده است. برای بازگردانی روی «بازگردانی سرور» کلیک کنید.',
   genericTitle: 'امکان برقراری ارتباط با سرور وجود ندارد',
   genericHint: 'وضعیت روشن بودن سرور، تنظیمات SSH و اتصال شبکه را بررسی کنید.',
   techDetailsLabel: 'جزئیات فنی',
@@ -93,8 +87,6 @@ const ZH: ErrorCopy = {
   proxyHint: '无法通过配置的 SOCKS5 代理连接，请检查代理地址、端口和凭据。',
   resetTitle: '连接被远程服务器重置',
   resetHint: '远程主机意外关闭了连接（可能触发 Fail2ban、限流或正在重启）。',
-  demoOutageTitle: '已启用模拟故障',
-  demoOutageHint: '该演示节点已手动设为离线，点击“恢复服务器”即可重新上线。',
   genericTitle: '无法连接到服务器',
   genericHint: '请检查服务器状态、SSH 配置与网络连接。',
   techDetailsLabel: '技术详情',
@@ -117,8 +109,6 @@ const PT: ErrorCopy = {
   proxyHint: 'Não foi possível conectar via proxy SOCKS5. Verifique host, porta e credenciais do proxy.',
   resetTitle: 'Conexão encerrada pelo servidor',
   resetHint: 'O servidor fechou a conexão inesperadamente (possível bloqueio do Fail2ban ou reinicialização).',
-  demoOutageTitle: 'Queda simulada ativa',
-  demoOutageHint: 'Este servidor de demonstração está offline para teste. Clique em "Restaurar Servidor" para religá-lo.',
   genericTitle: 'Não foi possível alcançar o servidor',
   genericHint: 'Verifique o estado do servidor, ajustes SSH e sua conexão.',
   techDetailsLabel: 'Detalhes técnicos',
@@ -141,8 +131,6 @@ const ES: ErrorCopy = {
   proxyHint: 'No se pudo conectar mediante el proxy SOCKS5 configurado. Revisa dirección, puerto y credenciales.',
   resetTitle: 'Conexión cerrada por el servidor',
   resetHint: 'El host cerró la conexión inesperadamente (posible bloqueo Fail2ban o reinicio).',
-  demoOutageTitle: 'Caída simulada activa',
-  demoOutageHint: 'Este servidor demo está desconectado para pruebas. Haz clic en "Restaurar servidor" para reconectarlo.',
   genericTitle: 'No se puede conectar al servidor',
   genericHint: 'Comprueba el estado del servidor, la configuración SSH y la red.',
   techDetailsLabel: 'Detalles técnicos',
@@ -165,8 +153,6 @@ const DE: ErrorCopy = {
   proxyHint: 'Verbindung über den konfigurierten SOCKS5-Proxy fehlgeschlagen. Prüfen Sie Adresse, Port und Zugangsdaten.',
   resetTitle: 'Verbindung vom Server geschlossen',
   resetHint: 'Der Server hat die Verbindung unerwartet beendet (z. B. Fail2ban-Sperre oder Neustart).',
-  demoOutageTitle: 'Simulierter Ausfall aktiv',
-  demoOutageHint: 'Dieser Demo-Server ist zu Testzwecken offline. Klicken Sie auf „Server wiederherstellen“.',
   genericTitle: 'Server nicht erreichbar',
   genericHint: 'Prüfen Sie Serverstatus, SSH-Einstellungen und Netzwerkverbindung.',
   techDetailsLabel: 'Technische Details',
@@ -189,8 +175,6 @@ const FR: ErrorCopy = {
   proxyHint: 'Impossible de joindre le serveur via le proxy SOCKS5 configuré. Vérifiez l’adresse, le port et les identifiants.',
   resetTitle: 'Connexion fermée par le serveur distant',
   resetHint: 'L’hôte a interrompu la connexion (blocage Fail2ban, limite SSH ou redémarrage possible).',
-  demoOutageTitle: 'Panne simulée active',
-  demoOutageHint: 'Ce serveur de démo est hors ligne pour tester les alertes. Cliquez sur « Restaurer le serveur ».',
   genericTitle: 'Impossible de joindre le serveur',
   genericHint: 'Vérifiez l’état du serveur, les paramètres SSH et votre réseau.',
   techDetailsLabel: 'Détails techniques',
@@ -213,8 +197,6 @@ const JA: ErrorCopy = {
   proxyHint: '設定された SOCKS5 プロキシ経由で接続できません。アドレス、ポート、認証情報を確認してください。',
   resetTitle: 'リモートサーバーにより接続が切断されました',
   resetHint: 'Fail2ban の制限、レート制限、またはサーバー再起動の可能性があります。',
-  demoOutageTitle: '障害シミュレーション実行中',
-  demoOutageHint: 'アラートテストのためオフラインになっています。「サーバーを復旧」をクリックして戻せます。',
   genericTitle: 'サーバーに接続できません',
   genericHint: 'サーバーの状態、SSH 設定、ネットワーク接続を確認してください。',
   techDetailsLabel: '技術的な詳細',
@@ -237,8 +219,6 @@ const RU: ErrorCopy = {
   proxyHint: 'Не удалось соединиться через указанный SOCKS5-прокси. Проверьте адрес, порт и логин.',
   resetTitle: 'Соединение сброшено удалённым сервером',
   resetHint: 'Сервер внезапно закрыл соединение (возможна блокировка Fail2ban или перезагрузка).',
-  demoOutageTitle: 'Активна симуляция сбоя',
-  demoOutageHint: 'Демо-сервер намеренно отключён для проверки алертов. Нажмите «Восстановить сервер».',
   genericTitle: 'Не удаётся подключиться к серверу',
   genericHint: 'Проверьте состояние сервера, настройки SSH и сетевое подключение.',
   techDetailsLabel: 'Технические подробности',
@@ -261,8 +241,6 @@ const KO: ErrorCopy = {
   proxyHint: '설정된 SOCKS5 프록시를 통해 연결할 수 없습니다. 프록시 주소, 포트 및 인증 정보를 확인하세요.',
   resetTitle: '원격 서버가 연결을 종료함',
   resetHint: '서버가 예기치 않게 연결을 닫았습니다 (Fail2ban 차단, 제한 또는 재부팅 가능성).',
-  demoOutageTitle: '시뮬레이션 장애 활성화됨',
-  demoOutageHint: '알림 테스트를 위해 데모 서버가 오프라인 상태입니다. "서버 복구"를 클릭하세요.',
   genericTitle: '서버에 연결할 수 없음',
   genericHint: '서버 상태, SSH 설정 및 네트워크 연결을 확인하세요.',
   techDetailsLabel: '기술 세부 정보',
@@ -285,8 +263,6 @@ const ID: ErrorCopy = {
   proxyHint: 'Tidak dapat terhubung lewat proxy SOCKS5 yang diatur. Periksa alamat, port, dan kredensial proxy.',
   resetTitle: 'Koneksi ditutup oleh server',
   resetHint: 'Server memutus koneksi tiba-tiba (kemungkinan blokir Fail2ban atau server restart).',
-  demoOutageTitle: 'Simulasi gangguan aktif',
-  demoOutageHint: 'Server demo sengaja offline untuk uji peringatan. Klik "Pulihkan Server" untuk menyalakannya kembali.',
   genericTitle: 'Tidak dapat menjangkau server',
   genericHint: 'Periksa status server, pengaturan SSH, dan koneksi jaringan.',
   techDetailsLabel: 'Detail teknis',
@@ -324,9 +300,6 @@ export function explainConnectionError(raw: string, lang: string, privacyMode: b
   const lower = (raw || '').toLowerCase();
   const technical = sanitizeErrorText(raw || '', privacyMode);
 
-  if (lower.includes('simulated') && lower.includes('outage')) {
-    return { title: c.demoOutageTitle, hint: c.demoOutageHint, technical };
-  }
   if (lower.includes('socks') || lower.includes('proxy')) {
     return { title: c.proxyTitle, hint: c.proxyHint, technical };
   }

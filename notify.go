@@ -90,7 +90,7 @@ func (a *App) initAlertsAndTray() {
 	if err != nil || iconDir == "" {
 		iconDir = os.TempDir()
 	}
-	iconPath := filepath.Join(iconDir, "zentradeck-notif-icon.png")
+	iconPath := filepath.Join(iconDir, "nodex-notif-icon.png")
 	if err := os.WriteFile(iconPath, notifIconPNG, 0644); err == nil {
 		a.notifIcon = iconPath
 	}
@@ -161,7 +161,7 @@ func (a *App) sendOSNotification(title, body string) {
 }
 
 func (a *App) SendTestNotification() ActionResult {
-	if err := platformNotify("ZentraDeck", "OS notifications with sound are working! Your per-server alert rules are ready.", a.notifIcon); err != nil {
+	if err := platformNotify("Nodex", "OS notifications with sound are working! Your per-server alert rules are ready.", a.notifIcon); err != nil {
 		return ActionResult{Success: false, Message: err.Error()}
 	}
 	return ActionResult{Success: true, Message: "OK"}
@@ -179,10 +179,10 @@ func (a *App) showMainWindow() {
 
 func (a *App) UpdateTraySummary(online, total int) {
 	if total <= 0 {
-		a.updateTrayText("ZentraDeck - No servers configured")
+		a.updateTrayText("Nodex - No servers configured")
 		return
 	}
-	a.updateTrayText(fmt.Sprintf("ZentraDeck - %d/%d servers online", online, total))
+	a.updateTrayText(fmt.Sprintf("Nodex - %d/%d servers online", online, total))
 }
 
 func (a *App) getRulesForServer(serverID string) AlertRules {
@@ -193,13 +193,10 @@ func (a *App) getRulesForServer(serverID string) AlertRules {
 			return normalizeAlertRules(s.AlertRules)
 		}
 	}
-	if r, ok := a.demoRules[serverID]; ok {
-		return normalizeAlertRules(r)
-	}
 	return defaultAlertRules()
 }
 
-func (a *App) EvaluateServerAlerts(serverID, serverName string, isDemo bool, m ServerMetrics) []TriggeredAlert {
+func (a *App) EvaluateServerAlerts(serverID, serverName string, m ServerMetrics) []TriggeredAlert {
 	rules := a.getRulesForServer(serverID)
 	now := time.Now()
 	ts := m.Timestamp
@@ -242,11 +239,7 @@ func (a *App) EvaluateServerAlerts(serverID, serverName string, isDemo bool, m S
 
 	if !m.Online {
 		st.offlineStrikes++
-		required := 2
-		if isDemo {
-			required = 1
-		}
-		if st.initialized && st.wasOnline && st.offlineStrikes >= required {
+		if st.initialized && st.wasOnline && st.offlineStrikes >= 2 {
 			st.wasOnline = false
 			if rules.OnOutage && !rules.Muted {
 				addAlert("outage", "Server is unreachable")
@@ -315,7 +308,7 @@ func (a *App) EvaluateServerAlerts(serverID, serverName string, isDemo bool, m S
 
 	if desktopOn {
 		for _, al := range triggered {
-			title := fmt.Sprintf("ZentraDeck: %s", al.ServerName)
+			title := fmt.Sprintf("Nodex: %s", al.ServerName)
 			a.sendOSNotification(title, al.Detail)
 		}
 	}
@@ -373,10 +366,10 @@ func (a *App) trayMonitorLoop() {
 				if m.Online {
 					onlineCount++
 				}
-				alerts := a.EvaluateServerAlerts(srv.ID, srv.Name, srv.IsDemo, m)
+				alerts := a.EvaluateServerAlerts(srv.ID, srv.Name, m)
 				if a.ctx != nil {
 					for _, al := range alerts {
-						wailsruntime.EventsEmit(a.ctx, "zentradeck:alert", al)
+						wailsruntime.EventsEmit(a.ctx, "nodex:alert", al)
 					}
 				}
 			}

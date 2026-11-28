@@ -687,6 +687,7 @@ export namespace main {
 	    keyPath: string;
 	    privateKey: string;
 	    group: string;
+	    fingerprint: string;
 	    isDemo: boolean;
 	    useProxy: boolean;
 	    proxyHost: string;
@@ -714,6 +715,7 @@ export namespace main {
 	        this.keyPath = source["keyPath"];
 	        this.privateKey = source["privateKey"];
 	        this.group = source["group"];
+	        this.fingerprint = source["fingerprint"];
 	        this.isDemo = source["isDemo"];
 	        this.useProxy = source["useProxy"];
 	        this.proxyHost = source["proxyHost"];
@@ -826,6 +828,8 @@ export namespace main {
 	    os: string;
 	    kernel: string;
 	    uptime: string;
+	    cpuReady: boolean;
+	    netReady: boolean;
 	    cpuPercent: number;
 	    cpuCores: number;
 	    load1: number;
@@ -868,6 +872,8 @@ export namespace main {
 	        this.os = source["os"];
 	        this.kernel = source["kernel"];
 	        this.uptime = source["uptime"];
+	        this.cpuReady = source["cpuReady"];
+	        this.netReady = source["netReady"];
 	        this.cpuPercent = source["cpuPercent"];
 	        this.cpuCores = source["cpuCores"];
 	        this.load1 = source["load1"];

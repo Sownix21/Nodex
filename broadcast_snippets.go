@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -284,30 +283,7 @@ func (a *App) DeleteSnippet(id string) ActionResult {
 	return ActionResult{Success: true, Message: "Snippet deleted"}
 }
 
-func simulateDemoBroadcast(cfg ServerConfig, command string) (string, int64) {
-	lower := strings.ToLower(command)
-	switch {
-	case strings.Contains(lower, "uptime"):
-		return fmt.Sprintf(" 15:42:10 up 24 days,  6:12,  1 user,  load average: 0.42, 0.38, 0.31\nLinux 6.8.0-48-generic (%s)", cfg.Name), 48
-	case strings.Contains(lower, "df -h"):
-		return "Filesystem     Type      Size  Used Avail Use% Mounted on\n/dev/vda1      ext4       78G   29G   46G  39% /", 62
-	case strings.Contains(lower, "lsblk"):
-		return "NAME   SIZE TYPE FSTYPE MOUNTPOINT\nvda     80G disk\n└─vda1  79G part ext4   /", 49
-	case strings.Contains(lower, "free"):
-		return "               total        used        free      shared  buff/cache   available\nMem:           7.8Gi       3.4Gi       1.9Gi       112Mi       2.5Gi       4.1Gi\nSwap:          2.0Gi       120Mi       1.9Gi", 55
-	case strings.Contains(lower, "docker"):
-		return "NAMES            STATUS          PORTS\nnginx-proxy      Up 14 days      0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\napi-backend      Up 6 days       0.0.0.0:8080->8080/tcp\npostgres-main    Up 24 days      5432/tcp", 74
-	case strings.Contains(lower, "systemctl"):
-		return "  UNIT LOAD ACTIVE SUB DESCRIPTION\n0 loaded units listed.", 44
-	case strings.Contains(lower, "ss "):
-		return "Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port\ntcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*\ntcp   LISTEN 0      511    0.0.0.0:80         0.0.0.0:*\ntcp   LISTEN 0      511    0.0.0.0:443        0.0.0.0:*", 51
-	default:
-		return fmt.Sprintf("[%s demo] Command executed successfully:\n$ %s\nOK", cfg.Name, command), 65
-	}
-}
-
 func (a *App) BroadcastCommand(serverIDs []string, command string) []BroadcastResult {
-	defer debug.FreeOSMemory()
 
 	command = strings.TrimSpace(command)
 	if command == "" || len(serverIDs) == 0 {
@@ -332,18 +308,6 @@ func (a *App) BroadcastCommand(serverIDs []string, command string) []BroadcastRe
 					ServerName: serverID,
 					Success:    false,
 					Error:      "server_not_found",
-				}
-				return
-			}
-
-			if cfg.IsDemo {
-				out, ms := simulateDemoBroadcast(cfg, command)
-				results[i] = BroadcastResult{
-					ServerID:   cfg.ID,
-					ServerName: cfg.Name,
-					Success:    true,
-					Output:     out,
-					DurationMs: ms,
 				}
 				return
 			}

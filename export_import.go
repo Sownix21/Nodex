@@ -128,16 +128,16 @@ func parseExportBlob(fileData []byte, password string) ([]byte, error) {
 	raw := make([]byte, base64.StdEncoding.DecodedLen(len(fileData)))
 	n, err := base64.StdEncoding.Decode(raw, []byte(strings.TrimSpace(string(fileData))))
 	if err != nil {
-		return nil, errors.New("not a ZentraDeck inventory file")
+		return nil, errors.New("not a Nodex inventory file")
 	}
 	raw = raw[:n]
 
 	headerLen := len(exportMagic) + 1 + exportSaltLen
 	if len(raw) < headerLen {
-		return nil, errors.New("not a ZentraDeck inventory file")
+		return nil, errors.New("not a Nodex inventory file")
 	}
 	if string(raw[:len(exportMagic)]) != exportMagic {
-		return nil, errors.New("not a ZentraDeck inventory file")
+		return nil, errors.New("not a Nodex inventory file")
 	}
 	if raw[len(exportMagic)] != exportVersion {
 		return nil, fmt.Errorf("unsupported inventory format version %d", raw[len(exportMagic)])
@@ -187,9 +187,9 @@ func (a *App) ExportServersEncrypted(password string) (string, error) {
 
 	savePath, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
 		Title:           "Export Encrypted Server Inventory",
-		DefaultFilename: "zentradeck-inventory" + exportFileExt,
+		DefaultFilename: "nodex-inventory" + exportFileExt,
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "ZentraDeck Encrypted Inventory (*" + exportFileExt + ")", Pattern: "*" + exportFileExt},
+			{DisplayName: "Nodex Encrypted Inventory (*" + exportFileExt + ")", Pattern: "*" + exportFileExt},
 		},
 	})
 	if err != nil {
@@ -224,7 +224,7 @@ func (a *App) ImportServersEncrypted(password string) (ImportSummary, error) {
 	openPath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title: "Import Encrypted Server Inventory",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "ZentraDeck Encrypted Inventory (*" + exportFileExt + ")", Pattern: "*" + exportFileExt},
+			{DisplayName: "Nodex Encrypted Inventory (*" + exportFileExt + ")", Pattern: "*" + exportFileExt},
 		},
 	})
 	if err != nil {
@@ -251,7 +251,7 @@ func (a *App) ImportServersEncrypted(password string) (ImportSummary, error) {
 		return summary, errors.New("wrong password or corrupted file")
 	}
 	if payload.Version > exportVersion {
-		return summary, fmt.Errorf("file was created by a newer ZentraDeck version (format v%d)", payload.Version)
+		return summary, fmt.Errorf("file was created by a newer Nodex version (format v%d)", payload.Version)
 	}
 
 	a.mu.Lock()

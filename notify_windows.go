@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const windowsAppID = "CyberRhythm.ZentraDeck"
+const windowsAppID = "Sownix21.Nodex"
 
 var regAppIDOnce sync.Once
 
@@ -28,7 +28,7 @@ func ensureWindowsAppID(iconPath string) {
 			return
 		}
 		defer k.Close()
-		_ = k.SetStringValue("DisplayName", "ZentraDeck")
+		_ = k.SetStringValue("DisplayName", "Nodex")
 		_ = k.SetStringValue("IconBackgroundColor", "FF090D16")
 		_ = k.SetDWordValue("ShowInSettings", 1)
 		if iconPath != "" {

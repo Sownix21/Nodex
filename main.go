@@ -18,7 +18,7 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:            "ZentraDeck",
+		Title:            "Nodex",
 		Width:            1280,
 		Height:           820,
 		MinWidth:         980,
@@ -34,8 +34,7 @@ func main() {
 			app,
 		},
 		Windows: &windows.Options{
-			Theme:                windows.Dark,
-			WebviewGpuIsDisabled: true,
+			Theme: windows.Dark,
 		},
 		Mac: &mac.Options{
 			Appearance: mac.NSAppearanceNameDarkAqua,

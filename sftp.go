@@ -58,20 +58,10 @@ type cachedSFTP struct {
 	lastUsed   time.Time
 }
 
-type demoFSNode struct {
-	isDir   bool
-	content string
-	mode    string
-	modTime string
-}
-
 var (
 	sftpPoolMu     sync.Mutex
 	sftpPool       = map[string]*cachedSFTP{}
 	sftpReaperOnce sync.Once
-
-	demoFSMu sync.Mutex
-	demoFS   = map[string]map[string]*demoFSNode{}
 )
 
 var protectedDeletePaths = map[string]bool{
@@ -102,66 +92,6 @@ var protectedDeletePaths = map[string]bool{
 	"/srv":                true,
 	"/tmp":                true,
 	"/run":                true,
-}
-
-func getOrInitDemoFS(serverID, username string) map[string]*demoFSNode {
-	if fs, ok := demoFS[serverID]; ok {
-		return fs
-	}
-	now := time.Now().Format("2006-01-02 15:04")
-	home := demoHomePath(username)
-	fs := map[string]*demoFSNode{
-		"/":                   {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		"/home":               {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		home:                  {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		home + "/backups":     {isDir: true, mode: "drwxr-x---", modTime: now},
-		"/etc":                {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		"/etc/nginx":          {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		"/etc/systemd":        {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		"/etc/systemd/system": {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		"/var":                {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		"/var/log":            {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		"/opt":                {isDir: true, mode: "drwxr-xr-x", modTime: now},
-		home + "/docker-compose.yml": {
-			isDir:   false,
-			mode:    "-rw-r--r--",
-			modTime: now,
-			content: "services:\n  nginx:\n    image: nginx:1.27-alpine\n    ports:\n      - \"80:80\"\n      - \"443:443\"\n    restart: unless-stopped\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n",
-		},
-		home + "/.env": {
-			isDir:   false,
-			mode:    "-rw-------",
-			modTime: now,
-			content: "APP_ENV=production\nAPP_PORT=8080\nLOG_LEVEL=info\nREDIS_HOST=127.0.0.1:6379\n",
-		},
-		home + "/deploy.sh": {
-			isDir:   false,
-			mode:    "-rwxr-xr-x",
-			modTime: now,
-			content: "#!/usr/bin/env bash\nset -euo pipefail\ndocker compose pull\ndocker compose up -d --remove-orphans\necho \"Deployment complete.\"\n",
-		},
-		"/etc/nginx/nginx.conf": {
-			isDir:   false,
-			mode:    "-rw-r--r--",
-			modTime: now,
-			content: "user www-data;\nworker_processes auto;\n\nevents {\n    worker_connections 1024;\n}\n\nhttp {\n    sendfile on;\n    gzip on;\n    include /etc/nginx/conf.d/*.conf;\n}\n",
-		},
-		"/var/log/app.log": {
-			isDir:   false,
-			mode:    "-rw-r-----",
-			modTime: now,
-			content: "[2026-11-24 10:02:14] INFO  server started on :8080\n[2026-11-24 10:05:41] INFO  healthcheck ok (latency=12ms)\n[2026-11-24 10:12:03] WARN  slow query detected (240ms)\n",
-		},
-	}
-	demoFS[serverID] = fs
-	return fs
-}
-
-func demoHomePath(username string) string {
-	if username == "" || username == "root" {
-		return "/root"
-	}
-	return "/home/" + username
 }
 
 func isSFTPConnError(err error) bool {
@@ -461,42 +391,6 @@ func (a *App) SFTPListDir(serverID, dirPath string) DirListResult {
 		return DirListResult{Success: false, Error: perr.Error(), Entries: []FileEntry{}}
 	}
 
-	if cfg.IsDemo {
-		demoFSMu.Lock()
-		defer demoFSMu.Unlock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		if target == "" || target == "~" {
-			target = demoHomePath(cfg.Username)
-		}
-		node, exists := fs[target]
-		if !exists || !node.isDir {
-			return DirListResult{Success: false, Path: target, Error: "directory not found: " + target, Entries: []FileEntry{}}
-		}
-		entries := make([]FileEntry, 0)
-		for p, n := range fs {
-			if p == target {
-				continue
-			}
-			if path.Dir(p) == target {
-				entries = append(entries, FileEntry{
-					Name:    path.Base(p),
-					Path:    p,
-					IsDir:   n.isDir,
-					Size:    int64(len(n.content)),
-					Mode:    n.mode,
-					ModTime: n.modTime,
-				})
-			}
-		}
-		sortFileEntries(entries)
-		return DirListResult{
-			Success: true,
-			Path:    target,
-			Parent:  parentRemotePath(target),
-			Entries: entries,
-		}
-	}
-
 	var result DirListResult
 	err := a.withSFTP(cfg, func(sc *sftp.Client, home string) error {
 		resolved := target
@@ -565,22 +459,6 @@ func (a *App) SFTPReadFile(serverID, filePath string) FileContentResult {
 	target, perr := sanitizeRemotePath(filePath)
 	if perr != nil || target == "" {
 		return FileContentResult{Success: false, Error: "invalid file path"}
-	}
-
-	if cfg.IsDemo {
-		demoFSMu.Lock()
-		defer demoFSMu.Unlock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		node, exists := fs[target]
-		if !exists || node.isDir {
-			return FileContentResult{Success: false, Path: target, Error: "file not found"}
-		}
-		return FileContentResult{
-			Success: true,
-			Path:    target,
-			Content: node.content,
-			Size:    int64(len(node.content)),
-		}
 	}
 
 	var res FileContentResult
@@ -667,33 +545,6 @@ func (a *App) SFTPWriteFile(serverID, filePath, content string) ActionResult {
 
 	autoBackup, keepAllBackups, maxBackups, _ := a.getSftpBackupConfig()
 
-	if cfg.IsDemo {
-		var prevDemo []byte
-		var shouldBackup bool
-		demoFSMu.Lock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		now := time.Now().Format("2006-01-02 15:04")
-		if node, exists := fs[target]; exists {
-			if node.isDir {
-				demoFSMu.Unlock()
-				return ActionResult{Success: false, Message: "target is a directory"}
-			}
-			if autoBackup && node.content != content {
-				prevDemo = []byte(node.content)
-				shouldBackup = true
-			}
-			node.content = content
-			node.modTime = now
-		} else {
-			fs[target] = &demoFSNode{isDir: false, content: content, mode: "-rw-r--r--", modTime: now}
-		}
-		demoFSMu.Unlock()
-		if shouldBackup {
-			_ = a.saveLocalSftpBackup(serverID, target, prevDemo, keepAllBackups, maxBackups)
-		}
-		return ActionResult{Success: true, Message: "Saved " + path.Base(target)}
-	}
-
 	err := a.withSFTP(cfg, func(sc *sftp.Client, _ string) error {
 		if autoBackup {
 			a.backupRemoteFileIfNeeded(sc, serverID, target, content, keepAllBackups, maxBackups)
@@ -721,17 +572,6 @@ func (a *App) SFTPMkdir(serverID, parentDir, folderName string) ActionResult {
 	}
 	target := path.Join(parent, name)
 
-	if cfg.IsDemo {
-		demoFSMu.Lock()
-		defer demoFSMu.Unlock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		if _, exists := fs[target]; exists {
-			return ActionResult{Success: false, Message: "already exists"}
-		}
-		fs[target] = &demoFSNode{isDir: true, mode: "drwxr-xr-x", modTime: time.Now().Format("2006-01-02 15:04")}
-		return ActionResult{Success: true, Message: "Created folder " + name}
-	}
-
 	err = a.withSFTP(cfg, func(sc *sftp.Client, _ string) error {
 		return sc.Mkdir(target)
 	})
@@ -755,17 +595,6 @@ func (a *App) SFTPNewFile(serverID, parentDir, fileName string) ActionResult {
 		return ActionResult{Success: false, Message: "server_not_found"}
 	}
 	target := path.Join(parent, name)
-
-	if cfg.IsDemo {
-		demoFSMu.Lock()
-		defer demoFSMu.Unlock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		if _, exists := fs[target]; exists {
-			return ActionResult{Success: false, Message: "file already exists"}
-		}
-		fs[target] = &demoFSNode{isDir: false, content: "", mode: "-rw-r--r--", modTime: time.Now().Format("2006-01-02 15:04")}
-		return ActionResult{Success: true, Message: target}
-	}
 
 	err = a.withSFTP(cfg, func(sc *sftp.Client, _ string) error {
 		f, oerr := sc.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
@@ -799,35 +628,6 @@ func (a *App) SFTPRename(serverID, oldPath, newName string) ActionResult {
 	dst := path.Join(path.Dir(src), name)
 	if src == dst {
 		return ActionResult{Success: true, Message: "Unchanged"}
-	}
-
-	if cfg.IsDemo {
-		demoFSMu.Lock()
-		defer demoFSMu.Unlock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		node, exists := fs[src]
-		if !exists {
-			return ActionResult{Success: false, Message: "not found"}
-		}
-		if _, collision := fs[dst]; collision {
-			return ActionResult{Success: false, Message: "destination already exists"}
-		}
-		delete(fs, src)
-		fs[dst] = node
-		if node.isDir {
-			prefix := src + "/"
-			moves := make(map[string]*demoFSNode)
-			for k, v := range fs {
-				if strings.HasPrefix(k, prefix) {
-					moves[dst+"/"+strings.TrimPrefix(k, prefix)] = v
-					delete(fs, k)
-				}
-			}
-			for k, v := range moves {
-				fs[k] = v
-			}
-		}
-		return ActionResult{Success: true, Message: "Renamed to " + name}
 	}
 
 	err = a.withSFTP(cfg, func(sc *sftp.Client, _ string) error {
@@ -867,22 +667,6 @@ func (a *App) SFTPDelete(serverID, targetPath string) ActionResult {
 	target, perr := sanitizeRemotePath(targetPath)
 	if perr != nil || target == "" || protectedDeletePaths[target] {
 		return ActionResult{Success: false, Message: "cannot delete protected system path"}
-	}
-
-	if cfg.IsDemo {
-		demoFSMu.Lock()
-		defer demoFSMu.Unlock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		if _, exists := fs[target]; !exists {
-			return ActionResult{Success: false, Message: "not found"}
-		}
-		prefix := target + "/"
-		for k := range fs {
-			if k == target || strings.HasPrefix(k, prefix) {
-				delete(fs, k)
-			}
-		}
-		return ActionResult{Success: true, Message: "Deleted " + path.Base(target)}
 	}
 
 	err := a.withSFTP(cfg, func(sc *sftp.Client, _ string) error {
@@ -931,23 +715,6 @@ func (a *App) SFTPUploadFile(serverID, remoteDir string) ActionResult {
 	}
 	remoteTarget := path.Join(parent, baseName)
 
-	if cfg.IsDemo {
-		data, rerr := os.ReadFile(localPath)
-		if rerr != nil {
-			return ActionResult{Success: false, Message: rerr.Error()}
-		}
-		demoFSMu.Lock()
-		defer demoFSMu.Unlock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		fs[remoteTarget] = &demoFSNode{
-			isDir:   false,
-			content: string(data),
-			mode:    "-rw-r--r--",
-			modTime: time.Now().Format("2006-01-02 15:04"),
-		}
-		return ActionResult{Success: true, Message: "Uploaded " + baseName}
-	}
-
 	err = a.withSFTP(cfg, func(sc *sftp.Client, _ string) error {
 		src, oerr := os.Open(localPath)
 		if oerr != nil {
@@ -993,24 +760,6 @@ func (a *App) SFTPDownloadFile(serverID, remotePath string) ActionResult {
 	}
 	if strings.TrimSpace(savePath) == "" {
 		return ActionResult{Success: false, Message: "cancelled"}
-	}
-
-	if cfg.IsDemo {
-		demoFSMu.Lock()
-		fs := getOrInitDemoFS(serverID, cfg.Username)
-		node, exists := fs[target]
-		var content string
-		if exists && !node.isDir {
-			content = node.content
-		}
-		demoFSMu.Unlock()
-		if !exists || node.isDir {
-			return ActionResult{Success: false, Message: "file not found"}
-		}
-		if werr := os.WriteFile(savePath, []byte(content), 0644); werr != nil {
-			return ActionResult{Success: false, Message: werr.Error()}
-		}
-		return ActionResult{Success: true, Message: "Downloaded " + path.Base(target)}
 	}
 
 	err = a.withSFTP(cfg, func(sc *sftp.Client, _ string) error {

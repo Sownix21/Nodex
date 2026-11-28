@@ -8,7 +8,6 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
-  Heart,
   Info,
   Lock,
   Power,
@@ -18,7 +17,6 @@ import {
   Sliders,
   Star,
   Trash2,
-  User,
   X,
 } from 'lucide-react';
 import {
@@ -49,7 +47,6 @@ interface SettingsModalProps {
   onClose: () => void;
   onUpdateSettings: (patch: Partial<main.AppSettings>) => void;
   onServersImported: () => void;
-  onOpenSupport: () => void;
   onToast: (type: 'success' | 'error', message: string) => void;
 }
 
@@ -66,7 +63,6 @@ export default function SettingsModal({
   onClose,
   onUpdateSettings,
   onServersImported,
-  onOpenSupport,
   onToast,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
@@ -744,7 +740,7 @@ export default function SettingsModal({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]" />
-                      <span className="text-base font-extrabold tracking-tight text-white">ZentraDeck</span>
+                      <span className="text-base font-extrabold tracking-tight text-white">Nodex</span>
                     </div>
                     <span dir="ltr" className="rounded-full border border-cyan-400/30 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-cyan-300">
                       {appVersion}
@@ -754,13 +750,6 @@ export default function SettingsModal({
                   <p className="leading-relaxed text-slate-300">{ts.aboutSummary}</p>
 
                   <div className="space-y-2 border-t border-white/10 pt-3">
-                    <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-950/50 px-3 py-2">
-                      <span className="inline-flex items-center gap-1.5 text-slate-400">
-                        <User className="h-3.5 w-3.5 text-cyan-400" />
-                        {ts.aboutCreatorLabel}
-                      </span>
-                      <span className="font-semibold text-white">{ts.aboutCreatorValue}</span>
-                    </div>
                     <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-950/50 px-3 py-2">
                       <span className="inline-flex items-center gap-1.5 text-slate-400">
                         <Cpu className="h-3.5 w-3.5 text-indigo-400" />
@@ -784,7 +773,7 @@ export default function SettingsModal({
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <button
                       type="button"
-                      onClick={() => BrowserOpenURL('https://github.com/CyberRhythm/ZentraDeck')}
+                      onClick={() => BrowserOpenURL('https://github.com/Sownix21/Nodex')}
                       className="flex items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/20 px-4 py-2.5 font-bold text-amber-100 transition hover:bg-amber-500/30 hover:text-white"
                     >
                       <Star className="h-4 w-4 fill-amber-300 text-amber-300" />
@@ -792,7 +781,7 @@ export default function SettingsModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => BrowserOpenURL('https://github.com/CyberRhythm/ZentraDeck/issues')}
+                      onClick={() => BrowserOpenURL('https://github.com/Sownix21/Nodex/issues')}
                       className="flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white"
                     >
                       <Bug className="h-4 w-4 text-slate-300" />
@@ -800,18 +789,6 @@ export default function SettingsModal({
                     </button>
                   </div>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenSupport();
-                  }}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/15 px-4 py-2.5 font-semibold text-rose-200 transition hover:bg-rose-500/25 hover:text-white"
-                >
-                  <Heart className="h-4 w-4 fill-rose-400 text-rose-400" />
-                  {ts.openSupport}
-                </button>
               </div>
             )}
           </div>

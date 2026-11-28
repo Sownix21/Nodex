@@ -17,15 +17,15 @@ func (a *App) startTray() {
 			if len(trayIconBytes) > 0 {
 				systray.SetIcon(trayIconBytes)
 			}
-			systray.SetTooltip("ZentraDeck - Server Command Center")
+			systray.SetTooltip("Nodex - Server Command Center")
 
 			systray.SetOnTapped(func() { a.showMainWindow() })
 
-			mStatus := systray.AddMenuItem("ZentraDeck: Monitoring", "Fleet status")
+			mStatus := systray.AddMenuItem("Nodex: Monitoring", "Fleet status")
 			mStatus.Disable()
 			systray.AddSeparator()
-			mShow := systray.AddMenuItem("Open ZentraDeck", "Show main window")
-			mQuit := systray.AddMenuItem("Quit ZentraDeck", "Exit completely")
+			mShow := systray.AddMenuItem("Open Nodex", "Show main window")
+			mQuit := systray.AddMenuItem("Quit Nodex", "Exit completely")
 
 			a.trayMu.Lock()
 			a.trayUpdateFn = func(summary string) {

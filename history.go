@@ -5,11 +5,9 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -86,11 +84,6 @@ type ServerHistoryReport struct {
 	Error            string            `json:"error"`
 }
 
-var (
-	demoSysstatMu     sync.Mutex
-	demoSysstatStatus = map[string]bool{}
-)
-
 func normalizeHistoryRange(r string) (string, int, string) {
 	switch strings.ToLower(strings.TrimSpace(r)) {
 	case "7d":
@@ -117,7 +110,6 @@ func histRound2(v float64) float64 {
 }
 
 func (a *App) GetServerHistory(serverID, rangeKey string) ServerHistoryReport {
-	defer debug.FreeOSMemory()
 
 	rng, days, sinceArg := normalizeHistoryRange(rangeKey)
 	report := ServerHistoryReport{
@@ -133,10 +125,6 @@ func (a *App) GetServerHistory(serverID, rangeKey string) ServerHistoryReport {
 	if !ok {
 		report.Error = "server_not_found"
 		return report
-	}
-
-	if cfg.IsDemo {
-		return a.buildDemoHistoryReport(cfg, rng, days)
 	}
 
 	// Check online / run combined read-only collection over existing SSH connection
@@ -221,16 +209,6 @@ func (a *App) EnableSysstat(serverID string) ActionResult {
 	cfg, ok := a.findServer(serverID)
 	if !ok {
 		return ActionResult{Success: false, Message: "server_not_found"}
-	}
-
-	if cfg.IsDemo {
-		demoSysstatMu.Lock()
-		demoSysstatStatus[serverID] = true
-		demoSysstatMu.Unlock()
-		return ActionResult{
-			Success: true,
-			Message: "sysstat enabled on demo server (0 MB resident RAM, timer active)",
-		}
 	}
 
 	// Attempt non-interactive root or passwordless sudo setup of official sysstat package
@@ -930,230 +908,8 @@ func buildHistoryInsights(s HistorySummary, incidents []HistoryIncident, sysstat
 }
 
 // ==============================================================================
-// Demo Sandbox Realistic Historical Data Generator
+
 // ==============================================================================
-func (a *App) buildDemoHistoryReport(cfg ServerConfig, rng string, days int) ServerHistoryReport {
-	now := time.Now().Truncate(time.Minute)
-
-	// Determine demo server profile (0=Prod API, 1=DB/Worker, 2=Edge/Optional Sysstat showcase)
-	profile := 0
-	lowerID := strings.ToLower(cfg.ID + " " + cfg.Name)
-	if strings.Contains(lowerID, "db") || strings.Contains(lowerID, "2") || strings.Contains(lowerID, "staging") {
-		profile = 1
-	} else if strings.Contains(lowerID, "3") || strings.Contains(lowerID, "edge") || strings.Contains(lowerID, "backup") || strings.Contains(lowerID, "dev") {
-		profile = 2
-	}
-
-	demoSysstatMu.Lock()
-	enabled, hasOverride := demoSysstatStatus[cfg.ID]
-	demoSysstatMu.Unlock()
-	if !hasOverride {
-		enabled = profile != 2 // 3rd demo server starts with sysstat OFF so user can test 1-click optional setup
-	}
-
-	report := ServerHistoryReport{
-		ServerID:         cfg.ID,
-		Range:            rng,
-		SysstatInstalled: enabled,
-		SysstatActive:    enabled,
-		SysstatDir:       "/var/log/sysstat",
-		AvailableDays:    0,
-		IntervalHint:     "10m (sysstat demo)",
-		Points:           []HistoryPoint{},
-		Incidents:        []HistoryIncident{},
-		GeneratedAt:      now.Format("2006-01-02 15:04:05"),
-	}
-
-	if enabled {
-		report.AvailableDays = 30
-		count := 72
-		step := 20 * time.Minute
-		if rng == "7d" {
-			count = 84
-			step = 2 * time.Hour
-			report.IntervalHint = "2h bucket (7d sysstat)"
-		} else if rng == "30d" {
-			count = 90
-			step = 8 * time.Hour
-			report.IntervalHint = "8h bucket (30d sysstat)"
-		}
-
-		pts := make([]HistoryPoint, 0, count)
-		for i := count - 1; i >= 0; i-- {
-			t := now.Add(-time.Duration(i) * step)
-			phase := float64(count-i) / float64(count)
-			wave := math.Sin(phase*math.Pi*4.0) * 8.0
-			micro := math.Cos(phase*math.Pi*13.0) * 3.2
-
-			var user, sys, iow, steal, ram, swap, load1, rx, tx float64
-			switch profile {
-			case 0: // Production API: traffic spike + mild host steal + OOM spike near 70%
-				user = 22 + wave + micro
-				sys = 6.5 + math.Abs(micro)*0.6
-				iow = 2.4 + math.Abs(math.Sin(phase*9))*2.0
-				steal = 0.8 + math.Abs(math.Sin(phase*7))*1.2
-				ram = 54 + wave*0.9
-				swap = 6
-				rx = 1850 + wave*140
-				tx = 3200 + wave*210
-				if i >= count/4 && i <= count/4+3 {
-					// Realistic traffic surge + host oversell steal spike
-					boost := float64(4-(i-count/4)) * 11.5
-					user += boost
-					sys += 6.2
-					steal += 6.9
-					ram += 29.5
-					swap += 18.0
-					rx += 4200
-					tx += 7800
-				}
-			case 1: // Database / Worker: nightly backup I/O Wait spike
-				user = 16 + wave*0.7 + micro
-				sys = 5.0 + math.Abs(micro)*0.5
-				iow = 4.2 + math.Abs(math.Sin(phase*6))*3.0
-				steal = 0.4
-				ram = 66 + wave*0.5
-				swap = 3.5
-				rx = 940 + wave*80
-				tx = 1120 + wave*95
-				if i >= count/2 && i <= count/2+4 {
-					iow += 18.8
-					sys += 5.4
-					user += 9.0
-					ram += 11.0
-					rx += 2600
-				}
-			default: // Edge / Dev after 1-click enable
-				user = 11 + wave*0.5 + micro*0.6
-				sys = 3.2 + math.Abs(micro)*0.4
-				iow = 1.4
-				steal = 0.3
-				ram = 34 + wave*0.4
-				swap = 1.0
-				rx = 620 + wave*60
-				tx = 880 + wave*70
-			}
-
-			user = math.Max(1.2, math.Min(82, user))
-			sys = math.Max(0.8, math.Min(22, sys))
-			iow = math.Max(0.2, math.Min(35, iow))
-			steal = math.Max(0.0, math.Min(24, steal))
-			total := math.Min(99.2, user+sys+iow+steal)
-			ram = math.Max(14, math.Min(95.4, ram))
-			swap = math.Max(0, math.Min(65, swap))
-			load1 = histRound2((total/100.0)*3.8 + iow*0.04)
-
-			pts = append(pts, HistoryPoint{
-				Timestamp:   formatChartTime(t, rng),
-				FullTime:    t.Format("2006-01-02 15:04"),
-				CPUUser:     histRound1(user),
-				CPUSystem:   histRound1(sys),
-				CPUIOWait:   histRound1(iow),
-				CPUSteal:    histRound1(steal),
-				CPUTotal:    histRound1(total),
-				RAMPercent:  histRound1(ram),
-				SwapPercent: histRound1(swap),
-				Load1:       load1,
-				Load5:       histRound2(load1 * 0.88),
-				NetRxKBps:   histRound1(math.Max(20, rx)),
-				NetTxKBps:   histRound1(math.Max(20, tx)),
-			})
-		}
-		report.Points = pts
-	}
-
-	// Layer 1 incidents (always present even if sysstat is OFF!)
-	switch profile {
-	case 0:
-		report.Incidents = []HistoryIncident{
-			{
-				ID:        "demo-oom-1",
-				Timestamp: now.Add(-6 * time.Hour).Format("2006-01-02 15:04"),
-				Category:  "oom",
-				Severity:  "critical",
-				Service:   "kernel-oom",
-				Summary:   "Kernel OOM Killer terminated worker process (node) during traffic spike",
-				RawLog:    "kernel: Out of memory: Killed process 18422 (node) total-vm:3145728kB, anon-rss:2412104kB, oom_score_adj:0",
-			},
-			{
-				ID:        "demo-ssh-1",
-				Timestamp: now.Add(-3 * time.Hour).Format("2006-01-02 15:04"),
-				Category:  "ssh_auth",
-				Severity:  "warning",
-				Service:   "sshd",
-				Summary:   "27 failed SSH authentication attempts detected (blocked by fail2ban)",
-				RawLog:    "sshd[9412]: Failed password for invalid user admin from 185.220.101.45 port 52410 ssh2",
-			},
-			{
-				ID:        "demo-svc-1",
-				Timestamp: now.Add(-14 * time.Hour).Format("2006-01-02 15:04"),
-				Category:  "service",
-				Severity:  "warning",
-				Service:   "redis-server.service",
-				Summary:   "Background BGSAVE warning and automatic systemd restart completed",
-				RawLog:    "systemd[1]: redis-server.service: Main process exited, code=killed, status=9/KILL; Scheduled restart job",
-			},
-		}
-	case 1:
-		report.Incidents = []HistoryIncident{
-			{
-				ID:        "demo-reboot-1",
-				Timestamp: now.Add(-18 * time.Hour).Format("2006-01-02 15:04"),
-				Category:  "reboot",
-				Severity:  "warning",
-				Service:   "kernel",
-				Summary:   "System reboot recorded after unattended kernel security update",
-				RawLog:    "reboot   system boot  6.8.0-48-generic " + now.Add(-18*time.Hour).Format("Mon Jan 2 15:04:05 2006") + "   still running",
-			},
-			{
-				ID:        "demo-svc-2",
-				Timestamp: now.Add(-9 * time.Hour).Format("2006-01-02 15:04"),
-				Category:  "service",
-				Severity:  "warning",
-				Service:   "postgresql.service",
-				Summary:   "High disk I/O checkpoint delay logged during nightly pg_dump",
-				RawLog:    "postgresql[2210]: LOG: checkpoints are occurring too frequently (18 seconds apart)",
-			},
-		}
-	default:
-		report.Incidents = []HistoryIncident{
-			{
-				ID:        "demo-ssh-3",
-				Timestamp: now.Add(-4 * time.Hour).Format("2006-01-02 15:04"),
-				Category:  "ssh_auth",
-				Severity:  "info",
-				Service:   "sshd",
-				Summary:   "9 failed SSH authentication attempts detected from automated scanner",
-				RawLog:    "sshd[4012]: Invalid user ubuntu from 45.155.205.91 port 41102",
-			},
-			{
-				ID:        "demo-reboot-3",
-				Timestamp: now.Add(-36 * time.Hour).Format("2006-01-02 15:04"),
-				Category:  "reboot",
-				Severity:  "info",
-				Service:   "kernel",
-				Summary:   "System reboot recorded",
-				RawLog:    "reboot   system boot  6.8.0-45-generic " + now.Add(-36*time.Hour).Format("Mon Jan 2 15:04:05 2006") + "   still running",
-			},
-		}
-	}
-
-	if days >= 7 && len(report.Incidents) < 4 {
-		report.Incidents = append(report.Incidents, HistoryIncident{
-			ID:        "demo-weekly-reboot",
-			Timestamp: now.Add(-4 * 24 * time.Hour).Format("2006-01-02 15:04"),
-			Category:  "reboot",
-			Severity:  "info",
-			Service:   "kernel",
-			Summary:   "Scheduled maintenance reboot completed cleanly",
-			RawLog:    "reboot   system boot  6.8.0-45-generic " + now.Add(-4*24*time.Hour).Format("Mon Jan 2 15:04:05 2006"),
-		})
-	}
-
-	report.Summary = computeHistorySummary(report.Points, rng)
-	report.Insights = buildHistoryInsights(report.Summary, report.Incidents, report.SysstatActive)
-	return report
-}
 
 type SysstatPreflightResult struct {
 	Safe             bool     `json:"safe"`
@@ -1181,7 +937,6 @@ type SaveReportResult struct {
 }
 
 func (a *App) CheckSysstatPreflight(serverID string) SysstatPreflightResult {
-	defer debug.FreeOSMemory()
 	res := SysstatPreflightResult{
 		Safe:            true,
 		OtherCollectors: []string{},
@@ -1191,15 +946,6 @@ func (a *App) CheckSysstatPreflight(serverID string) SysstatPreflightResult {
 	if !ok {
 		res.Safe = false
 		res.Warnings = append(res.Warnings, "server_not_found")
-		return res
-	}
-	if cfg.IsDemo {
-		res.Distro = "Ubuntu 24.04 LTS (Demo)"
-		res.PkgManager = "apt"
-		res.HasSystemd = true
-		res.FreeLogMB = 14820
-		res.HasSudo = true
-		res.ExactCommand = "sudo apt-get update && sudo apt-get install -y sysstat && sudo systemctl enable --now sysstat"
 		return res
 	}
 
@@ -1307,7 +1053,6 @@ func (a *App) GetReportExportInfo() ReportExportInfo {
 }
 
 func (a *App) SaveHistoryReport(serverName, rangeKey, format, content string) SaveReportResult {
-	defer debug.FreeOSMemory()
 
 	info := a.GetReportExportInfo()
 	ext := strings.ToLower(strings.TrimSpace(format))
@@ -1330,7 +1075,7 @@ func (a *App) SaveHistoryReport(serverName, rangeKey, format, content string) Sa
 	}
 
 	rng, _, _ := normalizeHistoryRange(rangeKey)
-	fileName := fmt.Sprintf("ZentraDeck_%s_%s_%s.%s", srvFolder, rng, now.Format("2006-01-02_15-04"), ext)
+	fileName := fmt.Sprintf("Nodex_%s_%s_%s.%s", srvFolder, rng, now.Format("2006-01-02_15-04"), ext)
 	fullPath := filepath.Join(targetDir, fileName)
 	if err := os.WriteFile(fullPath, []byte(content), 0600); err != nil {
 		return SaveReportResult{Success: false, Message: err.Error()}

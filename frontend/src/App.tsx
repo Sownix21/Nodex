@@ -1,3 +1,5 @@
+import { formatRate } from './formatRate';
+import nodexIcon from './assets/images/logo-universal.png';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -22,7 +24,6 @@ import {
   FolderOpen,
   HardDrive,
   History,
-  Heart,
   KeyRound,
   LayoutGrid,
   ListTree,
@@ -30,7 +31,6 @@ import {
   Network,
   Play,
   Plus,
-  Power,
   RefreshCw,
   RotateCw,
   Search,
@@ -57,21 +57,12 @@ import {
   HelpCircle,
   XCircle,
 } from 'lucide-react';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { QRCodeSVG } from 'qrcode.react';
+import type { HistoryPoint } from './LiveCharts';
+const LiveCharts = lazy(() => import('./LiveCharts'));
 import {
   ControlDocker,
   ControlService,
   DeleteServer,
-  GetDemoServers,
   GetDockerLogs,
   GetServerMetrics,
   GetServers,
@@ -88,7 +79,6 @@ import {
   SaveSettings,
   SelectKeyFile,
   TestConnection,
-  ToggleDemoOutage,
 } from '../wailsjs/go/main/App';
 import { main } from '../wailsjs/go/models';
 import { BrowserOpenURL, EventsOn } from '../wailsjs/runtime/runtime';
@@ -111,15 +101,8 @@ import { getBroadcastStrings } from './broadcastI18n';
 import { describeProcess, describeService, describeTerminalCommand, getLogsModalStrings } from './linuxKnowledge';
 import { explainConnectionError, getErrorTechLabel } from './errorExplain';
 import { HELP_TOOLTIPS } from './helpTooltips';
-import { DONATION_WALLETS } from './wallets';
 
-interface HistoryPoint {
-  time: string;
-  cpu: number;
-  ram: number;
-  rx: number;
-  tx: number;
-}
+
 
 interface AlertEvent {
   id: string;
@@ -196,11 +179,9 @@ const TERMINAL_PRESETS: Record<TermCategory, { label: string; cmd: string }[]> =
   ],
 };
 
-function formatRate(kbps: number): string {
-  if (!Number.isFinite(kbps) || kbps < 0) return '0 KB/s';
-  if (kbps >= 1024) return `${(kbps / 1024).toFixed(2)} MB/s`;
-  return `${kbps.toFixed(1)} KB/s`;
-}
+
+
+
 
 function maskText(val: string, privacy: boolean): string {
   return privacy ? MASK_IP : val;
@@ -230,7 +211,6 @@ const emptyServerForm = (): main.ServerConfig =>
     keyPath: '',
     privateKey: '',
     group: 'Production',
-    isDemo: false,
     useProxy: false,
     proxyHost: '127.0.0.1',
     proxyPort: 1080,
@@ -307,9 +287,8 @@ export default function App() {
     })
   );
 
+  const [hostFilter, setHostFilter] = useState('');
   const [servers, setServers] = useState<main.ServerConfig[]>([]);
-  const [demoServers, setDemoServers] = useState<main.ServerConfig[]>([]);
-  const [demoMode, setDemoMode] = useState<boolean>(false);
   const [viewPage, setViewPage] = useState<'server' | 'fleet'>('server');
   const [activeTab, setActiveTab] = useState<ServerTab>('overview');
   const [termMode, setTermMode] = useState<'pty' | 'quick'>('pty');
@@ -341,7 +320,7 @@ export default function App() {
   const [serverModalOpen, setServerModalOpen] = useState(false);
 
   useEffect(() => {
-    const off = EventsOn('zentradeck:alert', (al: any) => {
+    const off = EventsOn('nodex:alert', (al: any) => {
       if (!al || !al.id) return;
       setAlerts((prev) => [
         {
@@ -364,9 +343,6 @@ export default function App() {
   const [testingConn, setTestingConn] = useState(false);
   const [testResult, setTestResult] = useState<main.ActionResult | null>(null);
 
-  const [supportModalOpen, setSupportModalOpen] = useState(false);
-  const [selectedWalletId, setSelectedWalletId] = useState(DONATION_WALLETS[0].id);
-  const [copiedAddr, setCopiedAddr] = useState(false);
 
   const [logsModal, setLogsModal] = useState<{
     open: boolean;
@@ -412,7 +388,7 @@ export default function App() {
     document.documentElement.lang = lang;
   }, [isRtl, lang]);
 
-  const activeServers = demoMode ? demoServers : servers;
+  const activeServers = servers;
   const selectedServer = useMemo(
     () => activeServers.find((s) => s.id === selectedId) || activeServers[0] || null,
     [activeServers, selectedId]
@@ -442,25 +418,16 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        const [loadedSettings, savedServers, demos] = await Promise.all([
+        const [loadedSettings, savedServers] = await Promise.all([
           GetSettings(),
           GetServers(),
-          GetDemoServers(),
         ]);
         if (loadedSettings) setSettings(loadedSettings);
         const list = savedServers || [];
-        const demoList = demos || [];
         setServers(list);
-        setDemoServers(demoList);
-        if (list.length > 0) {
-          setDemoMode(false);
-          setSelectedId(list[0].id);
-        } else {
-          setDemoMode(true);
-          if (demoList.length > 0) setSelectedId(demoList[0].id);
-        }
+        setSelectedId(list[0]?.id || '');
       } catch (err) {
-        console.error(err);
+        pushToast('error', String(err));
       }
     })();
   }, []);
@@ -487,7 +454,7 @@ export default function App() {
         return {
           ...prev,
           [payload.serverId]: list.map((item) =>
-            item.id === payload.runId ? { ...item, output: item.output + String(payload.text || '') } : item
+            item.id === payload.runId ? { ...item, output: (item.output + String(payload.text || '')).slice(-65536) } : item
           ),
         };
       });
@@ -522,7 +489,7 @@ export default function App() {
   // Auto-scroll live terminal output
   useEffect(() => {
     if (activeTab === 'terminal') {
-      termEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      termEndRef.current?.scrollIntoView({ behavior: 'auto' });
     }
   }, [currentTerminal, activeTab]);
 
@@ -550,11 +517,11 @@ export default function App() {
               setHistoryMap((prev) => {
                 const existing = prev[srv.id] || [];
                 const point: HistoryPoint = {
-                  time: m.timestamp,
-                  cpu: m.cpuPercent,
-                  ram: m.ramPercent,
-                  rx: m.netRxKBps,
-                  tx: m.netTxKBps,
+                  time: Date.now(),
+                  cpu: m.cpuReady ? m.cpuPercent : null,
+                  ram: m.ramTotalGB > 0 ? m.ramPercent : null,
+                  rx: m.netReady ? m.netRxKBps : null,
+                  tx: m.netReady ? m.netTxKBps : null,
                 };
                 return {
                   ...prev,
@@ -564,16 +531,22 @@ export default function App() {
             } else {
               const fails = (failCountRef.current[srv.id] || 0) + 1;
               failCountRef.current[srv.id] = fails;
-              if (!srv.isDemo && prevOnline === true && fails < 2) {
+              if (prevOnline && fails < 2) {
                 onlineCount += 1;
-                return;
+              } else {
+                prevOnlineRef.current[srv.id] = false;
+                if (prevOnline) {
+                  const gap = { time: Date.now(), cpu: null, ram: null, rx: null, tx: null };
+                  setHistoryMap(prev => ({
+                    ...prev, [srv.id]: [...(prev[srv.id] || []).slice(1 - MAX_HISTORY), gap]
+                  }));
+                }
+                setMetricsMap(prev => ({ ...prev, [srv.id]: m }));
               }
-              prevOnlineRef.current[srv.id] = false;
-              setMetricsMap((prev) => ({ ...prev, [srv.id]: m }));
             }
 
             try {
-              const triggered = await EvaluateServerAlerts(srv.id, srv.name, !!srv.isDemo, m);
+              const triggered = await EvaluateServerAlerts(srv.id, srv.name, m);
               if (!cancelled && triggered && triggered.length > 0) {
                 setAlerts((prev) => [
                   ...triggered.map((al) => ({
@@ -619,16 +592,6 @@ export default function App() {
   };
 
   // Handlers
-  const handleToggleDemo = () => {
-    if (demoMode) {
-      setDemoMode(false);
-      setSelectedId(servers[0]?.id || '');
-    } else {
-      setDemoMode(true);
-      setSelectedId(demoServers[0]?.id || '');
-    }
-    setViewPage('server');
-  };
 
   const handleOpenAddServer = () => {
     setServerForm(emptyServerForm());
@@ -675,7 +638,6 @@ export default function App() {
       const saved = await SaveServer(main.ServerConfig.createFrom(serverForm));
       const updated = await GetServers();
       setServers(updated || []);
-      setDemoMode(false);
       setSelectedId(saved.id);
       setViewPage('server');
       setServerModalOpen(false);
@@ -717,7 +679,6 @@ export default function App() {
       const updated = await GetServers();
       setServers(updated || []);
       if (count > 0 && updated && updated.length > 0) {
-        setDemoMode(false);
         setSelectedId(updated[updated.length - 1].id);
         setViewPage('server');
       }
@@ -727,11 +688,6 @@ export default function App() {
     }
   };
 
-  const handleToggleDemoOutage = async () => {
-    if (!selectedServer || !selectedServer.isDemo) return;
-    await ToggleDemoOutage(selectedServer.id);
-    await refreshSelectedMetrics();
-  };
 
   const handleRebootServer = () => {
     if (!selectedServer) return;
@@ -811,7 +767,7 @@ export default function App() {
     }
   }, [activeTab, termMode, isPro, selectedId]);
 
-  // Clean up PTY instances if a server is deleted or demo mode is toggled
+  // Clean up PTY instances if a server is deleted
   useEffect(() => {
     const validIds = new Set(activeServers.map((s) => s.id));
     setMountedPtyIds((prev) => {
@@ -938,15 +894,6 @@ export default function App() {
     }
   };
 
-    const handleCopyWallet = async (address: string) => {
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopiedAddr(true);
-      setTimeout(() => setCopiedAddr(false), 1800);
-    } catch {
-      pushToast('error', 'Clipboard unavailable');
-    }
-  };
 
   const unreadAlerts = alerts.filter((a) => !a.read).length;
 
@@ -969,20 +916,21 @@ export default function App() {
     const total = activeServers.length;
     let online = 0;
     let cpuSum = 0;
+    let cpuCount = 0;
     let ramSum = 0;
     for (const s of activeServers) {
       const m = metricsMap[s.id];
       if (m?.online) {
         online++;
-        cpuSum += m.cpuPercent;
+        if (m.cpuReady) { cpuSum += m.cpuPercent; cpuCount++; }
         ramSum += m.ramPercent;
       }
     }
     return {
       total,
       online,
-      avgCpu: online > 0 ? (cpuSum / online).toFixed(1) : '0.0',
-      avgRam: online > 0 ? (ramSum / online).toFixed(1) : '0.0',
+      avgCpu: cpuCount ? (cpuSum / cpuCount).toFixed(1) : '—',
+      avgRam: online > 0 ? (ramSum / online).toFixed(1) : '—',
     };
   }, [activeServers, metricsMap]);
 
@@ -1001,8 +949,6 @@ export default function App() {
     }
   };
 
-  const selectedWallet =
-    DONATION_WALLETS.find((w) => w.id === selectedWalletId) || DONATION_WALLETS[0];
 
   const processes = currentMetrics?.processes || [];
   const toggleProcSort = (key: ProcSortKey) => {
@@ -1050,7 +996,7 @@ export default function App() {
   ];
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-[#090d16] text-slate-100 select-none">
+    <div className="nodex-shell relative flex h-screen w-screen overflow-hidden bg-[#090d16] text-slate-100 select-none">
       {/* Ambient Background */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute -left-24 -top-24 h-96 w-96 rounded-full bg-indigo-600/15 blur-3xl" />
@@ -1058,38 +1004,21 @@ export default function App() {
       </div>
 
       {/* SIDEBAR */}
-      <aside className="relative z-20 flex w-72 shrink-0 flex-col border-e border-white/10 bg-slate-950/75 backdrop-blur-xl">
+      <aside className="nodex-rail relative z-20 flex w-72 shrink-0 flex-col border-e border-white/10 bg-slate-950/75 backdrop-blur-xl">
         {/* Brand */}
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 via-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/25">
-              <Activity className="h-5 w-5 text-white" />
-            </div>
+            <img src={nodexIcon} width="38" height="38" alt="" />
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-white">ZentraDeck</span>
-                <button type="button" onClick={() => BrowserOpenURL('https://github.com/CyberRhythm/ZentraDeck/releases')} title="View releases on GitHub" className="cursor-pointer transition hover:border-cyan-400/50 hover:text-cyan-300 rounded-md border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">v0.4.1</button>
+                <span className="text-base font-bold tracking-tight text-white">Nodex</span>
+                <button type="button" onClick={() => BrowserOpenURL('https://github.com/Sownix21/Nodex/releases')} title="View releases on GitHub" className="cursor-pointer transition hover:border-cyan-400/50 hover:text-cyan-300 rounded-md border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">v0.5.0</button>
               </div>
-              <p className="text-[11px] text-slate-400">{t.openSourceFree}</p>
+              <p className="text-[11px] text-slate-400">SSH workspace</p>
             </div>
           </div>
         </div>
 
-        {/* Demo Badge */}
-        {demoMode && (
-          <div className="mx-3 mt-3 flex items-center justify-between rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            <span className="flex items-center gap-1.5 font-semibold">
-              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-              {t.demoBadge}
-            </span>
-            <button
-              onClick={handleToggleDemo}
-              className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/35"
-            >
-              {t.exitDemo}
-            </button>
-          </div>
-        )}
 
         {/* Fleet Overview Switch */}
         <div className="px-3 pt-3">
@@ -1125,6 +1054,8 @@ export default function App() {
           </button>
         </div>
 
+        {activeServers.length > 1 && <input aria-label="Filter hosts" placeholder="Find a host or group" value={hostFilter}
+          onChange={event => setHostFilter(event.target.value)} className="mx-3 mb-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs"/>}
         {/* Server Items */}
         <div className="flex-1 space-y-1.5 overflow-y-auto px-3 py-1">
           {activeServers.length === 0 ? (
@@ -1133,7 +1064,7 @@ export default function App() {
               <p className="text-xs font-medium text-slate-300">{t.noServers}</p>
             </div>
           ) : (
-            activeServers.map((srv) => {
+            activeServers.filter(srv => [srv.name, srv.group, srv.host].some(value => value?.toLowerCase().includes(hostFilter.trim().toLowerCase()))).map((srv) => {
               const m = metricsMap[srv.id];
               const isSelected = viewPage === 'server' && selectedServer?.id === srv.id;
               const isOnline = m?.online;
@@ -1154,7 +1085,7 @@ export default function App() {
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="relative flex h-2.5 w-2.5 shrink-0">
                         {isOnline && (
-                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                          <span className="hidden rounded-full bg-emerald-400 opacity-60" />
                         )}
                         <span
                           className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
@@ -1169,7 +1100,6 @@ export default function App() {
                       <span className="truncate text-sm font-semibold text-white">{srv.name}</span>
                     </div>
 
-                    {!srv.isDemo && (
                       <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
                         <button
                           onClick={(e) => handleOpenEditServer(srv, e)}
@@ -1186,7 +1116,6 @@ export default function App() {
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    )}
                   </div>
 
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
@@ -1244,28 +1173,13 @@ export default function App() {
             <span className="ms-auto"><HelpTip text={h.importSSH} /></span>
           </button>
 
-          <button
-            onClick={handleToggleDemo}
-            className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-amber-400/30 hover:bg-amber-500/10 hover:text-amber-200"
-          >
-            <Sparkles className="h-4 w-4 text-amber-400" />
-            <span className="truncate">{demoMode ? t.exitDemo : t.demoSandbox}</span>
-          </button>
-
-          <button
-            onClick={() => setSupportModalOpen(true)}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 transition hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-white"
-          >
-            <Heart className="h-3.5 w-3.5 fill-rose-400 text-rose-400" />
-            <span>{t.supportProject}</span>
-          </button>
         </div>
       </aside>
 
       {/* MAIN CONTENT */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* TOP HEADER */}
-        <header className="relative z-30 flex shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-slate-950/75 px-6 py-3.5 backdrop-blur-xl">
+        <header className="nodex-toolbar relative z-30 flex shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-slate-950/75 px-6 py-3.5 backdrop-blur-xl">
           <div className="min-w-0">
             {viewPage === 'fleet' ? (
               <div>
@@ -1310,25 +1224,12 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <h1 className="text-lg font-bold text-white">ZentraDeck</h1>
+              <h1 className="text-lg font-bold text-white">Nodex</h1>
             )}
           </div>
 
           {/* Right Controls */}
           <div className="flex shrink-0 items-center gap-2">
-            {viewPage === 'server' && selectedServer?.isDemo && (
-              <button
-                onClick={handleToggleDemoOutage}
-                className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                  currentMetrics?.online === false
-                    ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                    : 'border-rose-400/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20'
-                }`}
-              >
-                <Power className="h-3.5 w-3.5" />
-                {currentMetrics?.online === false ? t.restoreServer : t.simulateOutage}
-              </button>
-            )}
 
             {viewPage === 'server' && isPro && selectedServer && currentMetrics?.online && (
               <button
@@ -1489,7 +1390,7 @@ export default function App() {
         <main className="relative z-10 flex-1 overflow-y-auto p-6">
           {viewPage === 'fleet' ? (
             /* FLEET OVERVIEW GRID */
-            <div className="space-y-5">
+            <div className="nodex-pane space-y-5">
               <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
                 <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 backdrop-blur-xl">
                   <span className="text-xs text-slate-400">{t.totalServers}</span>
@@ -1626,7 +1527,7 @@ export default function App() {
           ) : !selectedServer ? (
             /* EMPTY STATE */
             <div className="mx-auto mt-16 max-w-xl rounded-3xl border border-white/10 bg-slate-900/60 p-10 text-center shadow-2xl backdrop-blur-xl">
-              <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-600 shadow-lg shadow-indigo-500/30">
+              <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl nodex-mark">
                 <Server className="h-8 w-8 text-white" />
               </div>
               <h2 className="text-2xl font-bold text-white">{t.noServers}</h2>
@@ -1634,7 +1535,7 @@ export default function App() {
               <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                 <button
                   onClick={handleOpenAddServer}
-                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
+                  className="flex items-center gap-2 rounded-xl nodex-primary px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
                 >
                   <Plus className="h-4 w-4" />
                   {t.addServer}
@@ -1645,13 +1546,6 @@ export default function App() {
                 >
                   <FileDown className="h-4 w-4 text-cyan-400" />
                   {t.importSSH}
-                </button>
-                <button
-                  onClick={handleToggleDemo}
-                  className="flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2.5 text-sm font-medium text-amber-200 transition hover:bg-amber-500/20"
-                >
-                  <Sparkles className="h-4 w-4 text-amber-400" />
-                  {t.tryDemoNow}
                 </button>
               </div>
             </div>
@@ -1684,21 +1578,12 @@ export default function App() {
                       </div>
                     );
                   })()}
-                  {selectedServer.isDemo && (
-                    <button
-                      onClick={handleToggleDemoOutage}
-                      className="mt-4 inline-flex items-center gap-2 rounded-xl bg-emerald-500/20 px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
-                    >
-                      <Power className="h-4 w-4" />
-                      {t.restoreServer}
-                    </button>
-                  )}
                 </div>
               </div>
             </div>
           ) : (
             /* SERVER DETAIL VIEW */
-            <div className="space-y-5">
+            <div className="nodex-pane space-y-5">
               {/* Tab Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/70 p-1.5 backdrop-blur-xl">
@@ -1710,7 +1595,7 @@ export default function App() {
                         onClick={() => setActiveTab(tab.id)}
                         className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                           activeTab === tab.id
-                            ? 'bg-gradient-to-r from-indigo-500 to-cyan-500 text-white shadow'
+                            ? 'nodex-primary text-white shadow'
                             : 'text-slate-400 hover:bg-white/5 hover:text-white'
                         }`}
                       >
@@ -1747,7 +1632,6 @@ export default function App() {
                 <Suspense fallback={null}><HistoryPanel
                   serverId={selectedServer.id}
                   serverName={selectedServer.name}
-                  isDemo={!!selectedServer.isDemo}
                   language={settings.language}
                   privacyMode={!!settings.privacyMode}
                   reportFormat={settings.reportExportFormat || 'md'}
@@ -1863,7 +1747,7 @@ export default function App() {
                       </div>
                       <div className="mt-2 flex items-baseline justify-between">
                         <span className="text-2xl font-bold text-white">
-                          {currentMetrics ? `${currentMetrics.cpuPercent}%` : '--'}
+                          {currentMetrics?.cpuReady ? `${currentMetrics.cpuPercent}%` : '--'}
                         </span>
                         <span className="text-xs text-slate-400">
                           {currentMetrics?.cpuCores || 1} {t.cores}
@@ -1957,134 +1841,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Charts */}
-                  <div className={`grid grid-cols-1 gap-4 ${isPro ? 'xl:grid-cols-2' : ''}`}>
-                    <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 backdrop-blur-xl">
-                      <div className="mb-3 flex items-center justify-between">
-                        <h3 className="text-sm font-semibold text-white">
-                          {t.liveChart} {DASH} CPU & RAM (%)
-                        </h3>
-                        <div className="flex items-center gap-3 text-[11px]">
-                          <span className="flex items-center gap-1.5 text-cyan-300">
-                            <span className="h-2 w-2 rounded-full bg-cyan-400" /> CPU
-                          </span>
-                          <span className="flex items-center gap-1.5 text-indigo-300">
-                            <span className="h-2 w-2 rounded-full bg-indigo-400" /> RAM
-                          </span>
-                        </div>
-                      </div>
-                      <div className="h-56 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={currentHistory}>
-                            <defs>
-                              <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.35} />
-                                <stop offset="95%" stopColor="#22d3ee" stopOpacity={0} />
-                              </linearGradient>
-                              <linearGradient id="ramGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#818cf8" stopOpacity={0.35} />
-                                <stop offset="95%" stopColor="#818cf8" stopOpacity={0} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
-                            <XAxis dataKey="time" stroke="#64748b" fontSize={10} tickLine={false} />
-                            <YAxis domain={[0, 100]} stroke="#64748b" fontSize={10} tickLine={false} />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: '#0f172a',
-                                border: '1px solid rgba(255,255,255,0.12)',
-                                borderRadius: '12px',
-                                fontSize: '12px',
-                              }}
-                              formatter={(val: unknown) => [`${Number(val ?? 0).toFixed(1)}%`]}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="cpu"
-                              name="CPU"
-                              stroke="#22d3ee"
-                              strokeWidth={2}
-                              fill="url(#cpuGrad)"
-                              isAnimationActive={false}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="ram"
-                              name="RAM"
-                              stroke="#818cf8"
-                              strokeWidth={2}
-                              fill="url(#ramGrad)"
-                              isAnimationActive={false}
-                            />
-                          </AreaChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-
-                    {isPro && (
-                      <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 backdrop-blur-xl">
-                        <div className="mb-3 flex items-center justify-between">
-                          <h3 className="text-sm font-semibold text-white">
-                            {t.networkTraffic} (KB/s)
-                          </h3>
-                          <div className="flex items-center gap-3 text-[11px]">
-                            <span className="flex items-center gap-1.5 text-emerald-300">
-                              <span className="h-2 w-2 rounded-full bg-emerald-400" /> {t.download}
-                            </span>
-                            <span className="flex items-center gap-1.5 text-sky-300">
-                              <span className="h-2 w-2 rounded-full bg-sky-400" /> {t.upload}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="h-56 w-full">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart data={currentHistory}>
-                              <defs>
-                                <linearGradient id="rxGrad" x1="0" y1="0" x2="0" y2="1">
-                                  <stop offset="5%" stopColor="#34d399" stopOpacity={0.35} />
-                                  <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
-                                </linearGradient>
-                                <linearGradient id="txGrad" x1="0" y1="0" x2="0" y2="1">
-                                  <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
-                                  <stop offset="95%" stopColor="#38bdf8" stopOpacity={0} />
-                                </linearGradient>
-                              </defs>
-                              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
-                              <XAxis dataKey="time" stroke="#64748b" fontSize={10} tickLine={false} />
-                              <YAxis stroke="#64748b" fontSize={10} tickLine={false} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: '#0f172a',
-                                  border: '1px solid rgba(255,255,255,0.12)',
-                                  borderRadius: '12px',
-                                  fontSize: '12px',
-                                }}
-                                formatter={(val: unknown) => [formatRate(Number(val ?? 0))]}
-                              />
-                              <Area
-                                type="monotone"
-                                dataKey="rx"
-                                name={t.download}
-                                stroke="#34d399"
-                                strokeWidth={2}
-                                fill="url(#rxGrad)"
-                                isAnimationActive={false}
-                              />
-                              <Area
-                                type="monotone"
-                                dataKey="tx"
-                                name={t.upload}
-                                stroke="#38bdf8"
-                                strokeWidth={2}
-                                fill="url(#txGrad)"
-                                isAnimationActive={false}
-                              />
-                            </AreaChart>
-                          </ResponsiveContainer>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <Suspense fallback={null}><LiveCharts currentHistory={currentHistory} isPro={isPro} t={t}/></Suspense>
 
                   {/* Storage Partitions (Pro) or Top 5 Processes Preview (Simple) */}
                   {isPro ? (
@@ -2859,7 +2616,7 @@ export default function App() {
                       <button
                         type="submit"
                         disabled={!cmdInput.trim()}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-4 py-2.5 text-xs font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-50"
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl nodex-primary px-4 py-2.5 text-xs font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-50"
                       >
                         <Send className="h-3.5 w-3.5" />
                         {t.runCommand}
@@ -2934,7 +2691,7 @@ export default function App() {
                     spellCheck={false}
                     value={serverForm.host}
                     onChange={(e) =>
-                      setServerForm(main.ServerConfig.createFrom({ ...serverForm, host: e.target.value }))
+                      setServerForm(main.ServerConfig.createFrom({ ...serverForm, host: e.target.value, fingerprint: '' }))
                     }
                     placeholder="192.168.1.50"
                     className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 font-mono text-white outline-none focus:border-cyan-400/50"
@@ -2949,7 +2706,7 @@ export default function App() {
                       setServerForm(
                         main.ServerConfig.createFrom({
                           ...serverForm,
-                          port: parseInt(e.target.value, 10) || 22,
+                          port: parseInt(e.target.value, 10) || 22, fingerprint: '',
                         })
                       )
                     }
@@ -2958,6 +2715,15 @@ export default function App() {
                 </div>
               </div>
 
+              <details className="rounded-xl border border-white/10 px-3 py-2 text-xs">
+                <summary className="cursor-pointer">Host key verification</summary>
+                <label className="mt-3 block">Verified SHA256 fingerprint
+                  <input value={serverForm.fingerprint || ''} placeholder="SHA256:…" spellCheck={false}
+                    onChange={e => setServerForm(main.ServerConfig.createFrom({...serverForm, fingerprint: e.target.value.trim()}))}
+                    className="mt-1 w-full rounded-lg bg-slate-950/75 p-2 font-mono"/>
+                </label>
+                <p className="mt-2 text-slate-400">For a rebuilt host, copy the fingerprint from its provider console. Leave blank to use known hosts.</p>
+              </details>
               <div>
                 <label className="mb-1 block text-slate-400">{t.username} *</label>
                 <input
@@ -3360,7 +3126,7 @@ export default function App() {
                   ) : (
                     <XCircle className="h-4 w-4 shrink-0" />
                   )}
-                  <span className="truncate">{testResult.message}</span>
+                  <span className="break-all select-text">{testResult.message}</span>
                 </div>
               )}
             </div>
@@ -3386,7 +3152,7 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
+                  className="rounded-xl nodex-primary px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
                 >
                   {t.saveServer}
                 </button>
@@ -3490,95 +3256,6 @@ export default function App() {
         </div>
       )}
 
-      {/* CRYPTO SUPPORT MODAL */}
-      {supportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-xl rounded-3xl border border-white/15 bg-slate-900/95 p-6 shadow-2xl">
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-rose-500/20 text-rose-400">
-                  <Heart className="h-5 w-5 fill-rose-400" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-white">{t.supportTitle}</h2>
-                  <p className="text-xs text-slate-400">{t.supportNote}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setSupportModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <p className="mb-4 text-xs leading-relaxed text-slate-300">{t.supportDesc}</p>
-
-            <div className="mb-4 flex flex-wrap gap-1.5">
-              {DONATION_WALLETS.map((w) => (
-                <button
-                  key={w.id}
-                  onClick={() => {
-                    setSelectedWalletId(w.id);
-                    setCopiedAddr(false);
-                  }}
-                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                    selectedWallet.id === w.id
-                      ? 'border-cyan-400/50 bg-cyan-500/20 text-white shadow'
-                      : 'border-white/10 bg-white/[0.03] text-slate-400 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {w.symbol}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-col items-center gap-5 rounded-2xl border border-white/10 bg-slate-950/80 p-5 sm:flex-row">
-              <div className="shrink-0 rounded-2xl bg-white p-3 shadow-lg">
-                <QRCodeSVG
-                  value={selectedWallet.address}
-                  size={148}
-                  level="M"
-                  bgColor="#ffffff"
-                  fgColor="#090d16"
-                />
-              </div>
-
-              <div className="min-w-0 flex-1 text-center sm:text-start">
-                <span
-                  className={`inline-block rounded-lg bg-gradient-to-r px-2.5 py-0.5 text-[11px] font-bold text-slate-950 ${selectedWallet.accent}`}
-                >
-                  {selectedWallet.symbol}
-                </span>
-                <h3 className="mt-2 text-sm font-bold text-white">{selectedWallet.name}</h3>
-                <p className="mt-0.5 text-[11px] text-slate-400">{selectedWallet.networks}</p>
-
-                <div className="mt-3 break-all rounded-xl border border-white/10 bg-slate-900/90 p-2.5 font-mono text-[11px] text-cyan-200 select-text">
-                  {selectedWallet.address}
-                </div>
-
-                <button
-                  onClick={() => handleCopyWallet(selectedWallet.address)}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
-                >
-                  {copiedAddr ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      {t.copied}
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      {t.copyAddress}
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* CUSTOM CONFIRM MODAL */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
@@ -3627,21 +3304,21 @@ export default function App() {
       )}
 
       {/* BROADCAST & SNIPPETS MODAL */}
-      <Suspense fallback={null}><BroadcastSnippetsModal
+      {broadcastOpen && <Suspense fallback={null}><BroadcastSnippetsModal
         open={broadcastOpen}
         servers={activeServers}
         language={settings.language}
         privacyMode={!!settings.privacyMode}
         onClose={() => setBroadcastOpen(false)}
         onToast={(type, message) => pushToast(type, message)}
-      /></Suspense>
+      /></Suspense>}
 
       {/* GLOBAL SETTINGS MODAL */}
       {settingsModalOpen && (<Suspense fallback={null}><SettingsModal
         open={settingsModalOpen}
         initialTab={settingsTab}
         settings={settings}
-        appVersion="v0.4.1"
+        appVersion="v0.5.0"
         simpleLabel={t.simpleMode}
         proLabel={t.proMode}
         onClose={() => setSettingsModalOpen(false)}
@@ -3651,7 +3328,6 @@ export default function App() {
             const updated = await GetServers();
             setServers(updated || []);
             if (updated && updated.length > 0) {
-              setDemoMode(false);
               setSelectedId((prev) =>
                 updated.some((s) => s.id === prev) ? prev : updated[0].id
               );
@@ -3660,7 +3336,6 @@ export default function App() {
             console.error(err);
           }
         }}
-        onOpenSupport={() => setSupportModalOpen(true)}
         onToast={(type, message) => pushToast(type, message)}
       /></Suspense>)}
 
