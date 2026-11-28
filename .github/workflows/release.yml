@@ -126,7 +126,7 @@ jobs:
           path: dist/*
 
   build-macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
     name: macOS (Universal)
     needs: [security-audit]
     runs-on: macos-latest
@@ -170,7 +170,7 @@ jobs:
           path: dist/*
 
   build-linux:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
     name: Linux (${{ matrix.arch }})
     needs: [security-audit]
     runs-on: ${{ matrix.runner }}
@@ -326,6 +326,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'

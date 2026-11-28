@@ -19,8 +19,8 @@ android {
         applicationId = "io.github.sownix21.nodex"
         minSdk = 26
         targetSdk = 36
-        versionCode = 500
-        versionName = "0.5.0"
+        versionCode = 501
+        versionName = "0.5.1"
     }
     signingConfigs {
         System.getenv("NODEX_KEYSTORE")?.let { path ->
