@@ -25,6 +25,7 @@ try {
       let run;
       if (line) for (let x=0; x<term.cols; x++) {
         const c=line.getCell(x);
+        if (!c) continue;
         const width=c.getWidth();
         if (!width) continue;
         const fg=color(c,true), bg=color(c,false);
@@ -44,7 +45,10 @@ try {
   }
   window.fitShell=(cols,rows)=>{if(cols>0 && rows>0){term.resize(cols,rows);NodexTerminal.resize(cols,rows);schedule();}};
   window.scrollShell=delta=>{offset=Math.max(0,Math.min(term.buffer.active.baseY,offset+delta));schedule();};
-  window.receive=data=>term.write(Uint8Array.from(atob(data),c=>c.charCodeAt(0)),schedule);
+  window.receive=data=>term.write(Uint8Array.from(atob(data),c=>c.charCodeAt(0)),()=>{
+    NodexTerminal.acknowledged();
+    schedule();
+  });
   term.onData(data=>NodexTerminal.input(data));
   NodexTerminal.ready();
 } catch(error) { NodexTerminal.failed(String(error)); }

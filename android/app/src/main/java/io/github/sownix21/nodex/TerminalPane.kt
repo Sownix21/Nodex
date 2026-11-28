@@ -39,6 +39,13 @@ private class ShellInput(
 
     private val main = Handler(Looper.getMainLooper())
     val keys = Channel<String>(256)
+    val consumed = Channel<Unit>(1)
+
+    @JavascriptInterface
+    fun acknowledged() {
+        consumed.trySend(Unit)
+    }
+
     @Volatile var cols = 80
     @Volatile var rows = 24
     @Volatile var shell: SshChannel? = null
@@ -148,6 +155,7 @@ fun TerminalPane(
         DisposableEffect(web) {
             onDispose {
                 bridge.keys.close()
+                bridge.consumed.close()
                 web.removeJavascriptInterface("NodexTerminal")
                 web.destroy()
             }
@@ -209,6 +217,7 @@ fun TerminalPane(
                                         null,
                                     )
                                 }
+                                bridge.consumed.receive()
                             }
                         } finally {
                             writer.cancel()

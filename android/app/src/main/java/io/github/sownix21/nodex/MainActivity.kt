@@ -197,7 +197,12 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                     else if (host != null)
                         IconButton(onClick = { fleet() }) { Glyph(Mark.ArrowBack, "Back to fleet") }
                     Column(Modifier.weight(1f)) {
-                        if (host == null) Brand()
+                        if (host == null && wide) {
+                            SectionTitle(
+                                "Fleet overview",
+                                "${store.links.values.count { it.session != null }} of ${data?.hosts?.size ?: 0} servers online",
+                            )
+                        } else if (host == null) Brand()
                         else {
                             Text(
                                 host.name,
@@ -273,6 +278,7 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                                 data!!.hosts,
                                 store,
                                 privacy,
+                                !wide,
                                 ::select,
                                 { editing = it },
                                 { removing = it },
@@ -775,6 +781,7 @@ private fun FleetList(
     hosts: List<Host>,
     store: SessionStore,
     privacy: Boolean,
+    showTitle: Boolean,
     select: (Host) -> Unit,
     edit: (Host) -> Unit,
     remove: (Host) -> Unit,
@@ -787,7 +794,7 @@ private fun FleetList(
         contentPadding = PaddingValues(bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Fleet overview") }
+        if (showTitle) item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Fleet overview") }
         item(span = { GridItemSpan(maxLineSpan) }) { FleetSummary(hosts.size, store) }
         if (hosts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyFleet(add) }
         else {
@@ -863,19 +870,20 @@ private fun FleetList(
                     }
                     val sample = store.links[h.id]?.samples?.lastOrNull()
                     if (sample != null)
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ResourceMeter(
                                 "CPU",
                                 sample.cpu,
                                 Color(BuildConfig.CPU),
-                                Modifier.weight(1f),
+                                Modifier.fillMaxWidth(),
                             )
                             ResourceMeter(
                                 "RAM",
                                 sample.ram,
                                 Color(BuildConfig.RAM),
-                                Modifier.weight(1f),
+                                Modifier.fillMaxWidth(),
                             )
+                            ResourceMeter("Disk", sample.disk, Mint, Modifier.fillMaxWidth())
                         }
                 }
             }

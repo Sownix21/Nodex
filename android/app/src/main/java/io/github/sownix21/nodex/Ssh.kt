@@ -36,12 +36,10 @@ fun connect(host: Host, known: String?): Session {
                 val result = db.check(address, bytes)
                 if (result != HostKeyRepository.OK) {
                     val key = HostKey(address, bytes)
-                    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                     review =
                         IdentityReview(
                             "$address ${key.type} ${key.key}",
-                            "SHA256:" +
-                                Base64.encodeToString(digest, Base64.NO_PADDING or Base64.NO_WRAP),
+                            fingerprint,
                             known != null,
                         )
                 }
@@ -77,7 +75,7 @@ fun connect(host: Host, known: String?): Session {
     } catch (e: Exception) {
         session.disconnect()
         check(!fingerprintMismatch) {
-            "Server identity differs from the verified fingerprint in the imported profile. Check the VPS console and update the profile before reconnecting."
+            "Server identity differs from the verified fingerprint. Compare it in the VPS console, then review Advanced connection settings."
         }
         throw review ?: e
     }

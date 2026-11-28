@@ -119,6 +119,9 @@ def main():
     edit("password", os.environ["SMOKE_PASSWORD"])
     tap(label="Save host")
     tap(label="Release QA")
+    find(label="Verify host key")
+    ui = adb("exec-out", "cat", "/sdcard/window.xml")
+    assert any(key in ui for key in os.environ["SMOKE_FINGERPRINTS"].split()), "Unexpected SSH host fingerprint"
     tap(label="Verified · connect")
     find(label="Online")
     capture("overview")

@@ -58,6 +58,7 @@ internal class TerminalGrid(
     private var pendingComposition = ""
 
     init {
+        defaultFocusHighlightEnabled = false
         isFocusable = true
         isFocusableInTouchMode = true
         isClickable = true

@@ -19,6 +19,14 @@ Both clients support password and private-key authentication. Both clients suppo
 
 Windows saves credentials in an AES-GCM inventory and uses the OS credential manager for its master key when available. Existing desktop installations can reuse their original vault and host-key records. Android encrypts the inventory using an Android Keystore key and excludes it from OS backup.
 
+## Android workspace
+
+Open the sidebar to switch between the fleet and saved hosts. On tablets the sidebar stays visible. In a server, swipe the tab strip or tap the grid at its right edge to jump directly to Terminal, Files, Processes, Services, Docker, or another panel.
+
+Tap the terminal to type. The touch row provides Escape, Tab, interrupt, end-of-input, cursor keys, and paste. Drag vertically to review the session scrollback. The shell stays open while you browse another tab on the same server. A lost network connection opens a new shell after reconnection. Enable **Resume terminal with tmux** in workspace settings to resume the remote session when the host has tmux installed.
+
+Fleet cards and live graphs use samples from connected hosts. Tap a chart to inspect a sample. History reads records already collected by sysstat on the server. Docker, systemd, and crontab actions use the permissions of the connected SSH account.
+
 ## Host identity
 
 Windows prefers server key algorithms already recorded for that host and port. New Windows hosts use trust on first use unless you set a verified fingerprint in the profile. Android asks you to verify the fingerprint on first connection and when it changes.

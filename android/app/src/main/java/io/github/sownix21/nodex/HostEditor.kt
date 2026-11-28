@@ -21,8 +21,16 @@ import kotlinx.coroutines.*
 fun HostEditor(initial: Host, close: () -> Unit, save: (Host) -> Unit) {
     var h by remember(initial) { mutableStateOf(initial) }
     var port by remember { mutableStateOf(h.port.toString()) }
+    var fingerprint by
+        remember(initial) {
+            mutableStateOf(org.json.JSONObject(initial.desktop).optString("fingerprint"))
+        }
+    val validFingerprint =
+        fingerprint.isBlank() || fingerprint.trim().matches(Regex("SHA256:[A-Za-z0-9+/]{43}"))
     var advanced by remember {
-        mutableStateOf(initial.proxyHost.isNotEmpty() || initial.group.isNotEmpty())
+        mutableStateOf(
+            initial.proxyHost.isNotEmpty() || initial.group.isNotEmpty() || fingerprint.isNotBlank()
+        )
     }
     var proxyPort by remember { mutableStateOf(h.proxyPort.toString()) }
     var error by remember { mutableStateOf("") }
@@ -132,8 +140,24 @@ fun HostEditor(initial: Host, close: () -> Unit, save: (Host) -> Unit) {
                     ) {
                         Text("Use password instead")
                     }
-                TextButton(onClick = { advanced = !advanced }) { Text("Group and SOCKS5 proxy") }
+                TextButton(onClick = { advanced = !advanced }) {
+                    Text("Advanced connection settings")
+                }
                 if (advanced) {
+                    OutlinedTextField(
+                        fingerprint,
+                        { fingerprint = it },
+                        label = { Text("Verified host fingerprint") },
+                        placeholder = { Text("SHA256:…") },
+                        isError = !validFingerprint,
+                        singleLine = true,
+                    )
+                    if (!validFingerprint)
+                        Text(
+                            "Use the SHA256 fingerprint from the server console.",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+
                     OutlinedTextField(
                         h.group,
                         { h = h.copy(group = it) },
@@ -177,12 +201,18 @@ fun HostEditor(initial: Host, close: () -> Unit, save: (Host) -> Unit) {
                 enabled =
                     h.address.isNotBlank() &&
                         h.user.isNotBlank() &&
+                        validFingerprint &&
                         port.toIntOrNull() in 1..65535 &&
                         (h.proxyHost.isBlank() || proxyPort.toIntOrNull() in 1..65535),
                 onClick = {
                     val address = h.address.trim().removeSurrounding("[", "]")
                     save(
                         h.copy(
+                            desktop =
+                                org.json
+                                    .JSONObject(h.desktop)
+                                    .put("fingerprint", fingerprint.trim())
+                                    .toString(),
                             proxyHost = h.proxyHost.trim(),
                             proxyPort = proxyPort.toIntOrNull() ?: 1080,
                             address = address,
