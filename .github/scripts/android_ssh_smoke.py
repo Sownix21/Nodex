@@ -18,7 +18,7 @@ def shell(*args):
     return adb("shell", shlex.join(args))
 
 
-def find(label=None, resource=None, class_name=None, timeout=35):
+def find(label=None, resource=None, class_name=None, enabled=None, contains=None, timeout=35):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -26,6 +26,10 @@ def find(label=None, resource=None, class_name=None, timeout=35):
             root = ET.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
             for node in root.iter("node"):
                 a = node.attrib
+                if enabled is not None and a.get("enabled") != str(enabled).lower():
+                    continue
+                if contains and contains not in (a["text"]+" "+a["content-desc"]):
+                    continue
                 if label and label not in (a["text"], a["content-desc"]):
                     continue
                 if resource and a["resource-id"] != resource:
@@ -63,6 +67,13 @@ def section(label):
     tap(label=label)
 
 
+def capture(name):
+    dest = Path("workspace-previews") / name
+    dest.mkdir(parents=True,exist_ok=True)
+    # Capture the disposable emulator's actual display, including secure windows.
+    adb("emu", "screenrecord", "screenshot", str(dest.resolve()))
+
+
 def edit(field, value, replace=False):
     tap(resource=field)
     if replace:
@@ -98,6 +109,8 @@ def main():
     shell("wm","density","360")
     shell("settings","put","secure","show_ime_with_hard_keyboard","1")
     shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    find(label="Add host")
+    capture("fleet")
     tap(label="Add host")
     edit("display_name", "Release QA")
     edit("hostname", "10.0.2.2")
@@ -108,17 +121,20 @@ def main():
     tap(label="Release QA")
     tap(label="Verified · connect")
     find(label="Online")
+    capture("overview")
     section("Terminal")
     # Wait until the PTY is attached; the key row becomes enabled.
-    time.sleep(3)
+    find(label="Esc",enabled=True)
+    capture("terminal")
     path = os.environ["SMOKE_PROOFS"]
-    terminal_command("export NDPROOF="+path+"; touch "+path+"/first")
+    terminal_command("cd "+path)
+    terminal_command("touch first")
     proof("first")
     hide_keyboard()
     section("Files")
     find(label="readme.txt")
     section("Terminal")
-    terminal_command("touch \"$NDPROOF/retained\"")
+    terminal_command("touch retained")
     proof("retained")
     hide_keyboard()
     section("Processes")
@@ -130,6 +146,9 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
+        shell("uiautomator","dump","/sdcard/window.xml")
+        root=ET.fromstring(adb("exec-out","cat","/sdcard/window.xml"))
+        print("Screen at failure:", [(n.get("class"),n.get("text") or n.get("content-desc")) for n in root.iter("node") if n.get("text") or n.get("content-desc")],flush=True)
         logs = adb("logcat", "-d", "-s", "AndroidRuntime:E", "chromium:E")
         print(logs[-6000:])
         raise

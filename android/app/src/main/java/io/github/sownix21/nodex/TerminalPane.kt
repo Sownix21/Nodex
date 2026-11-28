@@ -21,103 +21,230 @@ import com.jcraft.jsch.Channel as SshChannel
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.Session
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 
-private class ShellInput(val initialized:()->Unit,val failure:(String)->Unit) {
-    private val main=Handler(Looper.getMainLooper())
-    val keys=Channel<String>(256)
-    @Volatile var cols=80
-    @Volatile var rows=24
-    @Volatile var shell:SshChannel?=null
-    @JavascriptInterface fun ready(){main.post(initialized)}
-    @JavascriptInterface fun failed(message:String){main.post{failure(message.take(200))}}
-    @JavascriptInterface fun input(text:String){keys.trySend(text)}
-    @JavascriptInterface fun resize(c:Int,r:Int){
-        if(c<2 || r<2) return
-        cols=c.coerceIn(8,500); rows=r.coerceIn(2,200)
-        when(val ch=shell){is ChannelExec -> ch.setPtySize(cols,rows,0,0); is ChannelShell -> ch.setPtySize(cols,rows,0,0)}
+private class ShellInput(val initialized: () -> Unit, val failure: (String) -> Unit) {
+    private val main = Handler(Looper.getMainLooper())
+    val keys = Channel<String>(256)
+    @Volatile var cols = 80
+    @Volatile var rows = 24
+    @Volatile var shell: SshChannel? = null
+
+    @JavascriptInterface
+    fun ready() {
+        main.post(initialized)
+    }
+
+    @JavascriptInterface
+    fun failed(message: String) {
+        main.post { failure(message.take(200)) }
+    }
+
+    @JavascriptInterface
+    fun input(text: String) {
+        keys.trySend(text)
+    }
+
+    @JavascriptInterface
+    fun resize(c: Int, r: Int) {
+        if (c < 2 || r < 2) return
+        cols = c.coerceIn(8, 500)
+        rows = r.coerceIn(2, 200)
+        when (val ch = shell) {
+            is ChannelExec -> ch.setPtySize(cols, rows, 0, 0)
+            is ChannelShell -> ch.setPtySize(cols, rows, 0, 0)
+        }
     }
 }
+
 @SuppressLint("SetJavaScriptEnabled")
-@Composable fun TerminalPane(session:Session, visible:Boolean, container:String="", resume:Boolean=false) {
-    val context=LocalContext.current
+@Composable
+fun TerminalPane(
+    session: Session,
+    visible: Boolean,
+    container: String = "",
+    resume: Boolean = false,
+) {
+    val context = LocalContext.current
     var generation by remember { mutableIntStateOf(0) }
-    key(session,generation,container,resume) {
-        var ready by remember {mutableStateOf(false)}
-        var problem by remember {mutableStateOf("")}
-        var attached by remember {mutableStateOf(false)}
-        val bridge=remember{ShellInput({ready=true},{problem=it})}
-        val web=remember {
+    key(session, generation, container, resume) {
+        var ready by remember { mutableStateOf(false) }
+        var problem by remember { mutableStateOf("") }
+        var attached by remember { mutableStateOf(false) }
+        val bridge = remember { ShellInput({ ready = true }, { problem = it }) }
+        val web = remember {
             WebView(context).apply {
-                settings.javaScriptEnabled=true
-                settings.allowFileAccess=false
-                settings.allowContentAccess=false
-                setBackgroundColor(android.graphics.Color.rgb(8,18,24))
-                addJavascriptInterface(bridge,"NodexTerminal")
-                webViewClient=object:WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest)=true
-                    override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse {
-                        val uri=request.url
-                        val path=uri.path?.removePrefix("/")
-                        val mime=when(path){
-                            "terminal.html"->"text/html"
-                            "terminal.js","xterm.js","addon-fit.js"->"application/javascript"
-                            "xterm.css"->"text/css"
-                            else->null
+                isFocusable = true
+                isFocusableInTouchMode = true
+                settings.javaScriptEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                setBackgroundColor(android.graphics.Color.rgb(8, 18, 24))
+                addJavascriptInterface(bridge, "NodexTerminal")
+                webViewClient =
+                    object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ) = true
+
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): WebResourceResponse {
+                            val uri = request.url
+                            val path = uri.path?.removePrefix("/")
+                            val mime =
+                                when (path) {
+                                    "terminal.html" -> "text/html"
+                                    "terminal.js",
+                                    "xterm.js",
+                                    "addon-fit.js" -> "application/javascript"
+                                    "xterm.css" -> "text/css"
+                                    else -> null
+                                }
+                            if (
+                                uri.scheme == "https" &&
+                                    uri.host == "appassets.androidplatform.net" &&
+                                    mime != null
+                            ) {
+                                try {
+                                    return WebResourceResponse(
+                                        mime,
+                                        "utf-8",
+                                        context.assets.open(requireNotNull(path)),
+                                    )
+                                } catch (_: java.io.IOException) {}
+                            }
+                            return WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                403,
+                                "Forbidden",
+                                emptyMap(),
+                                ByteArrayInputStream(byteArrayOf()),
+                            )
                         }
-                        if(uri.scheme=="https" && uri.host=="appassets.androidplatform.net" && mime!=null) {
-                            try{return WebResourceResponse(mime,"utf-8",context.assets.open(requireNotNull(path)))}catch(_:java.io.IOException){}
-                        }
-                        return WebResourceResponse("text/plain","utf-8",403,"Forbidden",emptyMap(),ByteArrayInputStream(byteArrayOf()))
                     }
-                }
                 loadUrl("https://appassets.androidplatform.net/terminal.html")
             }
         }
-        DisposableEffect(web){onDispose{bridge.keys.close();web.removeJavascriptInterface("NodexTerminal");web.destroy()}}
-        LaunchedEffect(ready){if(!ready){delay(12000);problem="Terminal renderer did not start. Check Android System WebView and reopen the shell."}}
-        LaunchedEffect(visible,ready){if(visible && ready){web.evaluateJavascript("fitShell()",null)}}
-        LaunchedEffect(ready,session) {
-            if(!ready)return@LaunchedEffect
-            var ch:SshChannel?=null
+        DisposableEffect(web) {
+            onDispose {
+                bridge.keys.close()
+                web.removeJavascriptInterface("NodexTerminal")
+                web.destroy()
+            }
+        }
+        LaunchedEffect(ready) {
+            if (!ready) {
+                delay(12000)
+                problem =
+                    "Terminal renderer did not start. Check Android System WebView and reopen the shell."
+            }
+        }
+        LaunchedEffect(visible, ready) {
+            if (visible && ready) {
+                web.requestFocus()
+                web.evaluateJavascript("fitShell();focusShell()", null)
+            }
+        }
+        LaunchedEffect(ready, session) {
+            if (!ready) return@LaunchedEffect
+            var ch: SshChannel? = null
             try {
                 withContext(Dispatchers.IO) {
-                    val shell:SshChannel=if(container.isBlank() && !resume) (session.openChannel("shell") as ChannelShell).apply{setPty(true);setPtyType("xterm-256color",bridge.cols,bridge.rows,0,0)}
-                    else (session.openChannel("exec") as ChannelExec).apply{setPty(true);setPtyType("xterm-256color",bridge.cols,bridge.rows,0,0);setCommand(if(container.isBlank()) """if command -v tmux >/dev/null; then exec tmux new-session -A -s nodex; else exec "${'$'}{SHELL:-/bin/sh}" -l; fi""" else "docker exec -it "+shellArg(container)+" sh")}
-                    ch=shell
-                    val input=shell.inputStream;val output=shell.outputStream
-                    shell.connect(15000);bridge.shell=shell
-                    withContext(Dispatchers.Main){attached=true;web.evaluateJavascript("fitShell()",null)}
-                    coroutineScope {
-                        val writer=launch {for(text in bridge.keys){output.write(text.toByteArray());output.flush()}}
-                        try{
-                            val bytes=ByteArray(16384)
-                            while(isActive){
-                                val closed=shell.isClosed
-                                val count=input.available()
-                                if(count<=0){if(closed)break;delay(18);continue}
-                                val n=input.read(bytes,0,minOf(bytes.size,count));if(n<=0)break
-                                val b64=Base64.encodeToString(bytes,0,n,Base64.NO_WRAP)
-                                withContext(Dispatchers.Main){web.evaluateJavascript("receive("+JSONObject.quote(b64)+")",null)}
+                    val shell: SshChannel =
+                        if (container.isBlank() && !resume)
+                            (session.openChannel("shell") as ChannelShell).apply {
+                                setPty(true)
+                                setPtyType("xterm-256color", bridge.cols, bridge.rows, 0, 0)
                             }
-                        }finally{writer.cancel()}
+                        else
+                            (session.openChannel("exec") as ChannelExec).apply {
+                                setPty(true)
+                                setPtyType("xterm-256color", bridge.cols, bridge.rows, 0, 0)
+                                setCommand(
+                                    if (container.isBlank())
+                                        """if command -v tmux >/dev/null; then exec tmux new-session -A -s nodex; else exec "${'$'}{SHELL:-/bin/sh}" -l; fi"""
+                                    else "docker exec -it " + shellArg(container) + " sh"
+                                )
+                            }
+                    ch = shell
+                    val input = shell.inputStream
+                    val output = shell.outputStream
+                    shell.connect(15000)
+                    bridge.shell = shell
+                    withContext(Dispatchers.Main) {
+                        attached = true
+                        web.evaluateJavascript("fitShell()", null)
+                    }
+                    coroutineScope {
+                        val writer = launch {
+                            for (text in bridge.keys) {
+                                output.write(text.toByteArray())
+                                output.flush()
+                            }
+                        }
+                        try {
+                            val bytes = ByteArray(16384)
+                            while (isActive) {
+                                val n = runInterruptible { input.read(bytes) }
+                                if (n < 0) break
+                                val b64 = Base64.encodeToString(bytes, 0, n, Base64.NO_WRAP)
+                                withContext(Dispatchers.Main) {
+                                    web.evaluateJavascript(
+                                        "receive(" + JSONObject.quote(b64) + ")",
+                                        null,
+                                    )
+                                }
+                            }
+                        } finally {
+                            writer.cancel()
+                        }
                     }
                 }
-                problem="Shell closed"
-            }catch(e:CancellationException){throw e}catch(e:Exception){problem=e.message ?: "Could not open SSH shell"}
-            finally{bridge.shell=null;withContext(NonCancellable+Dispatchers.IO){ch?.disconnect()}}
+                problem = "Shell closed"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problem = e.message ?: "Could not open SSH shell"
+            } finally {
+                bridge.shell = null
+                withContext(NonCancellable + Dispatchers.IO) { ch?.disconnect() }
+            }
         }
-        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Ink)){
-            if(problem.isNotBlank()) {Text(problem,color=MaterialTheme.colorScheme.error); TextButton(onClick={generation++}){Text("Reopen terminal")}}
-            else if(!attached){LinearProgressIndicator(Modifier.fillMaxWidth());Text(if(ready)"Opening remote shell…" else "Starting terminal…",color=Muted)}
-            AndroidView(modifier=Modifier.weight(1f).fillMaxWidth(),factory={web})
+        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Ink)) {
+            if (problem.isNotBlank()) {
+                Text(problem, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { generation++ }) { Text("Reopen terminal") }
+            } else if (!attached) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(if (ready) "Opening remote shell…" else "Starting terminal…", color = Muted)
+            }
+            AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { web })
             Row(Modifier.horizontalScroll(rememberScrollState())) {
-                listOf("Esc" to "\u001b","Tab" to "\t","Ctrl C" to "\u0003","Ctrl D" to "\u0004","↑" to "\u001b[A","↓" to "\u001b[B","←" to "\u001b[D","→" to "\u001b[C").forEach{(label,value)->
-                    TextButton(enabled=attached && problem.isBlank(),onClick={bridge.keys.trySend(value)}){Text(label,color=Mint)}
-                }
+                listOf(
+                        "Esc" to "\u001b",
+                        "Tab" to "\t",
+                        "Ctrl C" to "\u0003",
+                        "Ctrl D" to "\u0004",
+                        "↑" to "\u001b[A",
+                        "↓" to "\u001b[B",
+                        "←" to "\u001b[D",
+                        "→" to "\u001b[C",
+                    )
+                    .forEach { (label, value) ->
+                        TextButton(
+                            enabled = attached && problem.isBlank(),
+                            onClick = { bridge.keys.trySend(value) },
+                        ) {
+                            Text(label, color = Mint)
+                        }
+                    }
             }
         }
     }

@@ -1,6 +1,6 @@
 package io.github.sownix21.nodex
 
-enum class Mark(val resource:Int) {
+enum class Mark(val resource: Int) {
     Add(R.drawable.glyph_plus),
     ArrowBack(R.drawable.glyph_arrowleft),
     PanelLeft(R.drawable.glyph_panelleft),
@@ -32,5 +32,5 @@ enum class Mark(val resource:Int) {
     Terminal(R.drawable.glyph_terminal),
     UploadFile(R.drawable.glyph_fileup),
     Wifi(R.drawable.glyph_wifi),
-    Processes(R.drawable.glyph_listtree)
+    Processes(R.drawable.glyph_listtree),
 }

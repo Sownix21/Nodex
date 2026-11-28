@@ -405,6 +405,13 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: python3 .github/scripts/android_ssh_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-previews
+          path: workspace-previews/
+          if-no-files-found: ignore
+          retention-days: 3
 
   release:
     permissions:
@@ -419,7 +426,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          pattern: windows-*
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: release-assets
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
