@@ -6,8 +6,6 @@ plugins {
 val terminalAssets = tasks.register<Sync>("prepareTerminalAssets") {
     val packages = rootProject.file("../frontend/node_modules")
     from(packages.resolve("@xterm/xterm/lib/xterm.js"))
-    from(packages.resolve("@xterm/xterm/css/xterm.css"))
-    from(packages.resolve("@xterm/addon-fit/lib/addon-fit.js"))
     from(packages.resolve("@xterm/xterm/LICENSE")) { rename { "xterm-LICENSE" } }
     from(packages.resolve("lucide-react/LICENSE")) { rename { "lucide-LICENSE" } }
     into(layout.buildDirectory.dir("generated/terminalAssets"))

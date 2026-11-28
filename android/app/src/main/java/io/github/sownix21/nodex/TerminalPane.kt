@@ -26,7 +26,17 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 
-private class ShellInput(val initialized: () -> Unit, val failure: (String) -> Unit) {
+private class ShellInput(
+    val initialized: () -> Unit,
+    val failure: (String) -> Unit,
+    val display: (JSONObject) -> Unit,
+) {
+    @JavascriptInterface
+    fun frame(json: String) {
+        val screen = JSONObject(json)
+        main.post { display(screen) }
+    }
+
     private val main = Handler(Looper.getMainLooper())
     val keys = Channel<String>(256)
     @Volatile var cols = 80
@@ -74,11 +84,16 @@ fun TerminalPane(
         var ready by remember { mutableStateOf(false) }
         var problem by remember { mutableStateOf("") }
         var attached by remember { mutableStateOf(false) }
-        val bridge = remember { ShellInput({ ready = true }, { problem = it }) }
+        var screenView by remember { mutableStateOf<TerminalGrid?>(null) }
+        val bridge = remember {
+            ShellInput({ ready = true }, { problem = it }, { screenView?.display(it) })
+        }
         val web = remember {
             WebView(context).apply {
-                isFocusable = true
-                isFocusableInTouchMode = true
+                isFocusable = false
+                isFocusableInTouchMode = false
+                importantForAccessibility =
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 settings.javaScriptEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -101,9 +116,7 @@ fun TerminalPane(
                                 when (path) {
                                     "terminal.html" -> "text/html"
                                     "terminal.js",
-                                    "xterm.js",
-                                    "addon-fit.js" -> "application/javascript"
-                                    "xterm.css" -> "text/css"
+                                    "xterm.js" -> "application/javascript"
                                     else -> null
                                 }
                             if (
@@ -146,12 +159,7 @@ fun TerminalPane(
                     "Terminal renderer did not start. Check Android System WebView and reopen the shell."
             }
         }
-        LaunchedEffect(visible, ready) {
-            if (visible && ready) {
-                web.requestFocus()
-                web.evaluateJavascript("fitShell();focusShell()", null)
-            }
-        }
+        LaunchedEffect(visible, ready) { if (visible && ready) screenView?.reportSize() }
         LaunchedEffect(ready, session) {
             if (!ready) return@LaunchedEffect
             var ch: SshChannel? = null
@@ -180,7 +188,7 @@ fun TerminalPane(
                     bridge.shell = shell
                     withContext(Dispatchers.Main) {
                         attached = true
-                        web.evaluateJavascript("fitShell()", null)
+                        screenView?.reportSize()
                     }
                     coroutineScope {
                         val writer = launch {
@@ -225,8 +233,37 @@ fun TerminalPane(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(if (ready) "Opening remote shell…" else "Starting terminal…", color = Muted)
             }
-            AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { web })
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AndroidView(modifier = Modifier.size(1.dp), factory = { web })
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        TerminalGrid(
+                                ctx,
+                                { bridge.keys.trySend(it) },
+                                { c, r ->
+                                    if (ready) web.evaluateJavascript("fitShell($c,$r)", null)
+                                },
+                                { delta -> web.evaluateJavascript("scrollShell($delta)", null) },
+                            )
+                            .also { screenView = it }
+                    },
+                )
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton(
+                    enabled = attached && problem.isBlank(),
+                    onClick = {
+                        val clip =
+                            context
+                                .getSystemService(android.content.ClipboardManager::class.java)
+                                .primaryClip
+                        if (clip != null && clip.itemCount > 0)
+                            screenView?.paste(clip.getItemAt(0).text?.toString().orEmpty())
+                    },
+                ) {
+                    Text("Paste", color = Mint)
+                }
                 listOf(
                         "Esc" to "\u001b",
                         "Tab" to "\t",
@@ -240,7 +277,11 @@ fun TerminalPane(
                     .forEach { (label, value) ->
                         TextButton(
                             enabled = attached && problem.isBlank(),
-                            onClick = { bridge.keys.trySend(value) },
+                            onClick = {
+                                if (value.startsWith("\u001b[") && value.length == 3)
+                                    screenView?.arrow(value.last())
+                                else bridge.keys.trySend(value)
+                            },
                         ) {
                             Text(label, color = Mint)
                         }

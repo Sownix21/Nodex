@@ -85,7 +85,7 @@ def edit(field, value, replace=False):
 
 
 def terminal_command(command):
-    x1, y1, x2, y2 = find(class_name="android.webkit.WebView")
+    x1, y1, x2, y2 = find(label="SSH terminal")
     shell("input", "tap", str((x1 + x2) // 2), str(y1 + min(35, (y2-y1)//2)))
     time.sleep(.7)
     text(command)
@@ -125,6 +125,8 @@ def main():
     section("Terminal")
     # Wait until the PTY is attached; the key row becomes enabled.
     find(label="Esc",enabled=True)
+    terminal_command("uname -s")
+    find(label="SSH terminal",contains="Linux")
     capture("terminal")
     path = os.environ["SMOKE_PROOFS"]
     terminal_command("cd "+path)
@@ -139,7 +141,17 @@ def main():
     hide_keyboard()
     section("Processes")
     find(label="Filter processes")
-    print("Passed release SSH, terminal input, retained shell, SFTP and process navigation",flush=True)
+    section("Terminal")
+    subprocess.run(["sudo", "pkill", "-KILL", "-u", "nodexqa"], check=True)
+    deadline = time.monotonic()+65
+    while subprocess.run(["pgrep","-u","nodexqa","-x","bash"], stdout=subprocess.DEVNULL).returncode:
+        if time.monotonic() >= deadline:
+            raise AssertionError("SSH shell did not reconnect")
+        time.sleep(.5)
+    find(label="SSH terminal",contains="nodexqa@", timeout=30)
+    terminal_command("touch "+path+"/reconnected")
+    proof("reconnected")
+    print("Passed SSH, visible output, terminal input, retained shell, SFTP, processes and transport recovery",flush=True)
 
 
 if __name__ == "__main__":

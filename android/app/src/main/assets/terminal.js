@@ -1,19 +1,50 @@
+// xterm interprets the PTY stream. Android owns the screen, font metrics and keyboard.
 try {
-  const term = new Terminal({screenReaderMode: true, scrollback: 1200, fontSize: 13, cursorBlink: true, theme: {background:'#081218',foreground:'#eaf4f3',cursor:'#9ce6d7'}});
-  const fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
-  const element = document.getElementById('shell');
-  term.open(element);
-  window.fitShell = () => {
-    if (element.clientWidth < 64 || element.clientHeight < 36) return;
-    fit.fit();
-    NodexTerminal.resize(term.cols, term.rows);
-  };
-  window.receive = data => term.write(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
-  term.onData(data => NodexTerminal.input(data));
-  window.focusShell = () => term.focus();
-  element.addEventListener('click', window.focusShell);
-  new ResizeObserver(window.fitShell).observe(element);
-  window.fitShell();
+  const term = new Terminal({allowProposedApi: true, scrollback: 1200});
+  let offset = 0;
+  let scheduled = false;
+  let lastBase = 0;
+  let cursorVisible = true;
+  term.parser.registerCsiHandler({prefix:'?', final:'l'}, params => { if(params.includes(25)) cursorVisible=false; return false; });
+  term.parser.registerCsiHandler({prefix:'?', final:'h'}, params => { if(params.includes(25)) cursorVisible=true; return false; });
+  function color(cell, foreground) {
+    if (foreground ? cell.isFgRGB() : cell.isBgRGB()) return foreground ? cell.getFgColor() : cell.getBgColor();
+    if (foreground ? cell.isFgPalette() : cell.isBgPalette()) return -2-(foreground ? cell.getFgColor() : cell.getBgColor());
+    return -1;
+  }
+  function render() {
+    scheduled = false;
+    const buffer = term.buffer.active;
+    if (offset && buffer.baseY > lastBase) offset += buffer.baseY-lastBase;
+    lastBase = buffer.baseY;
+    offset = Math.max(0, Math.min(buffer.baseY, offset));
+    const top = buffer.baseY-offset;
+    const lines = [];
+    for (let y=0; y<term.rows; y++) {
+      const line=buffer.getLine(top+y), runs=[];
+      let run;
+      if (line) for (let x=0; x<term.cols; x++) {
+        const c=line.getCell(x);
+        const width=c.getWidth();
+        if (!width) continue;
+        const fg=color(c,true), bg=color(c,false);
+        const flags=(c.isBold()?1:0)|(c.isUnderline()?2:0)|(c.isInverse()?4:0)|(c.isItalic()?8:0)|(c.isDim()?16:0);
+        const value=c.isInvisible()?' ':c.getChars()||' ';
+        if (!run || fg!==run[2] || bg!==run[3] || flags!==run[4] || width!==1 || run[6]) {
+          run=[x,0,fg,bg,flags,'',width!==1]; runs.push(run);
+        }
+        run[1]+=width; run[5]+=value;
+      }
+      lines.push(runs.filter(r=>r[3]!==-1 || (r[4]&6) || r[5].trim().length));
+    }
+    NodexTerminal.frame(JSON.stringify({lines, x:buffer.cursorX, y:cursorVisible&&!offset?buffer.cursorY:-1, app:term.modes.applicationCursorKeysMode, paste:term.modes.bracketedPasteMode}));
+  }
+  function schedule() {
+    if (!scheduled) {scheduled=true; setTimeout(render,16);}
+  }
+  window.fitShell=(cols,rows)=>{if(cols>0 && rows>0){term.resize(cols,rows);NodexTerminal.resize(cols,rows);schedule();}};
+  window.scrollShell=delta=>{offset=Math.max(0,Math.min(term.buffer.active.baseY,offset+delta));schedule();};
+  window.receive=data=>term.write(Uint8Array.from(atob(data),c=>c.charCodeAt(0)),schedule);
+  term.onData(data=>NodexTerminal.input(data));
   NodexTerminal.ready();
-} catch (error) { NodexTerminal.failed(String(error)); }
+} catch(error) { NodexTerminal.failed(String(error)); }
