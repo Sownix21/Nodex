@@ -1,9 +1,18 @@
-const terminal = new Terminal({scrollback: 800, fontSize: 13, theme: {background:'#081218',foreground:'#eaf4f3',cursor:'#9ce6d7'}});
-const fit = new FitAddon.FitAddon();
-terminal.loadAddon(fit);
-terminal.open(document.getElementById('shell'));
-function fitShell() { fit.fit(); NodexTerminal.resize(terminal.cols,terminal.rows); }
-function receive(base64) { terminal.write(Uint8Array.from(atob(base64), c => c.charCodeAt(0))); }
-terminal.onData(data => NodexTerminal.input(data));
-new ResizeObserver(fitShell).observe(document.body);
-fitShell();
+try {
+  const term = new Terminal({scrollback: 1200, fontSize: 13, cursorBlink: true, theme: {background:'#081218',foreground:'#eaf4f3',cursor:'#9ce6d7'}});
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  const element = document.getElementById('shell');
+  term.open(element);
+  window.fitShell = () => {
+    if (element.clientWidth < 64 || element.clientHeight < 36) return;
+    fit.fit();
+    NodexTerminal.resize(term.cols, term.rows);
+  };
+  window.receive = data => term.write(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+  term.onData(data => NodexTerminal.input(data));
+  element.addEventListener('pointerdown', () => term.focus());
+  new ResizeObserver(window.fitShell).observe(element);
+  window.fitShell();
+  NodexTerminal.ready();
+} catch (error) { NodexTerminal.failed(String(error)); }

@@ -7,9 +7,9 @@ Nodex is a local SSH workspace for Windows and Android. Save a host, open an int
 | Platform | Downloads | Workspace |
 | --- | --- | --- |
 | Windows | Setup EXE or portable ZIP for x64 and ARM64 | Fleet dashboard, PTY, SFTP editing and backups, processes, services, Docker, alerts, sysstat history, encrypted inventory import/export |
-| Android 8.0+ | Signed universal APK | Native Kotlin and Jetpack Compose host list, interactive PTY with touch keys, SFTP browser and downloads, live CPU and RAM charts |
+| Android 8.0+ | Signed universal APK | Kotlin and Jetpack Compose fleet dashboard, PTY with touch keys, SFTP transfers and editing, live charts, processes, services, Docker, schedules, security, commands and encrypted inventory exchange |
 
-Both clients support password and private-key authentication. Windows also supports OpenSSH config imports and SOCKS5 connections. Monitoring reads Linux counters over SSH. Terminal access can work on hosts without Linux metrics. Android pauses metrics polling in the background. Leaving a host closes its SSH session.
+Both clients support password and private-key authentication. Both clients support SSH config imports and SOCKS5 connections. Monitoring reads Linux counters over SSH. Terminal access can work on hosts without Linux metrics. Android pauses metrics polling in the background. Switching server tabs keeps the current shell open. Enable the foreground session notification to keep connections available when leaving the app, or enable tmux for a shell that can survive reconnection.
 
 ## First connection
 
@@ -58,6 +58,6 @@ gradle -p android :app:assembleDebug
 
 ## Releases
 
-Push a version tag such as `v0.5.1` to trigger GitHub Actions. The workflow runs the desktop checks, builds both Windows architectures, verifies the signed Android package, and publishes the downloads with SHA-256 checksums. The Android release job reads the PKCS12 keystore from the `NODEX_KEYSTORE_B64` Actions secret and its password from `NODEX_KEY_PASSWORD`. Keep the signing key for future Android updates and increment the Android version code for each release. Manual workflow runs also build the existing macOS and Linux packages.
+Push a version tag such as `v0.6.0` to trigger GitHub Actions. The workflow runs the desktop checks, builds both Windows architectures, verifies the signed Android package and exercises its SSH terminal and SFTP browser on an emulator, and publishes the downloads with SHA-256 checksums. The Android release job reads the PKCS12 keystore from the `NODEX_KEYSTORE_B64` Actions secret and its password from `NODEX_KEY_PASSWORD`. Keep the signing key for future Android updates and increment the Android version code for each release. Manual workflow runs also build the existing macOS and Linux packages.
 
 Nodex is distributed under the [MIT license](LICENSE). Bundled fonts and dependencies retain their respective licenses.

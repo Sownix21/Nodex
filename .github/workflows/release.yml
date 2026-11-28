@@ -2,15 +2,22 @@ name: Build & Release Nodex
 
 on:
   push:
+    branches: [main]
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: Build and exercise the signed Android app only
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   security-audit:
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.android_only)
     name: Pre-Release Security & Zero-Telemetry Audit
     runs-on: ubuntu-24.04
 
@@ -357,11 +364,53 @@ jobs:
           path: dist/Nodex-android.apk
           if-no-files-found: error
 
+  android-smoke:
+    name: Android SSH and workspace regression
+    needs: build-android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: dist
+      - name: Prepare isolated SSH server and emulator
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y openssh-server
+          password=$(openssl rand -hex 20)
+          echo "::add-mask::$password"
+          sudo useradd -m -s /bin/bash nodexqa
+          echo "nodexqa:$password" | sudo chpasswd
+          sudo -u nodexqa touch /home/nodexqa/readme.txt
+          proof=$(mktemp -d)
+          sudo chown nodexqa "$proof"
+          sudo chmod 755 "$proof"
+          sudo install -d -m 0755 /run/sshd
+          sudo ssh-keygen -A
+          sudo /usr/sbin/sshd -f /dev/null -o ListenAddress=127.0.0.1 -p 2222 -o AllowUsers=nodexqa -o PermitRootLogin=no -o PasswordAuthentication=yes -o Subsystem="sftp internal-sftp" -o PidFile=/run/nodex-test-sshd.pid
+          fingerprints=$(for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key" | awk '{print $2}'; done | xargs)
+          echo "SMOKE_FINGERPRINTS=$fingerprints" >> "$GITHUB_ENV"
+          echo "SMOKE_PROOFS=$proof" >> "$GITHUB_ENV"
+          echo "SMOKE_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-nodex-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: python3 .github/scripts/android_ssh_smoke.py
+
   release:
     permissions:
       contents: write
     name: Publish GitHub Release
-    needs: [build-windows, build-android]
+    needs: [build-windows, build-android, android-smoke]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 

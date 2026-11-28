@@ -1,0 +1,14 @@
+:root {
+  --nodex-ink: #09151c;
+  --nodex-teal-glow: #20464d;
+  --nodex-iris-glow: #25253b;
+  --nodex-rail-top: #1f373f;
+  --nodex-rail-bottom: #0c1820;
+  --nodex-mint: #9ce6d7;
+  --nodex-primary: #255d61;
+  --nodex-primary-end: #205153;
+  --nodex-cpu: #22d3ee;
+  --nodex-ram: #818cf8;
+  --nodex-rx: #34d399;
+  --nodex-tx: #38bdf8;
+}

@@ -6,251 +6,323 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.viewModels
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.jcraft.jsch.Session
+import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
-import java.util.Locale
 
-val Ink = Color(0xff09151c)
-val Mint = Color(0xff9ce6d7)
-val Muted = Color(0xffa3b8bf)
-private val Iris = Color(0xffaaa9f2)
 class MainActivity : ComponentActivity() {
-    private var foreground by mutableStateOf(false)
-    override fun onStart() { super.onStart(); foreground = true }
-    override fun onStop() { foreground = false; super.onStop() }
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+    private val store get() = (application as NodexApp).sessions
+    override fun onStart(){super.onStart();store.foreground=true}
+    override fun onStop(){store.foreground=false;super.onStop()}
+    override fun onDestroy(){if(isFinishing && !store.keepAlive)store.links.keys.toList().forEach(store::close);super.onDestroy()}
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState);enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val vault = Vault(this)
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Mint, secondary = Iris, background = Ink,
-                surface = Color(0xff142730), onSurface = Color(0xffebf3f3), onPrimary = Ink)) {
-                Workspace(vault, foreground)
-            }
-        }
+        val vault=Vault(this)
+        setContent { MaterialTheme(colorScheme=darkColorScheme(primary=Mint,secondary=Iris,background=Ink,
+            surface=Color(0xff142730),surfaceContainerHigh=Color(0xff1d313b),onSurface=Paper,onPrimary=Ink)){
+            Workspace(vault,store)
+        } }
     }
 }
-
-@Composable fun Glass(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(modifier.fillMaxWidth().clip(shape)
-        .background(Brush.linearGradient(listOf(Color.White.copy(alpha=.085f), Color.White.copy(alpha=.027f))))
-        .border(1.dp, Color.White.copy(alpha=.13f),shape).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+private enum class Page(val label:String,val icon:Mark){
+    Overview("Overview",Mark.SpaceDashboard), Terminal("Terminal",Mark.Terminal),
+    Files("Files",Mark.FolderOpen), Tools("Tools",Mark.GridView)
 }
-
-@Composable private fun Workspace(vault: Vault, foreground: Boolean) {
-    var data by remember { mutableStateOf<Vault.Inventory?>(null) }
-    var error by remember { mutableStateOf("") }
-    var host by remember { mutableStateOf<Host?>(null) }
-    var editing by remember { mutableStateOf<Host?>(null) }
-    var removing by remember { mutableStateOf<Host?>(null) }
-    var review by remember { mutableStateOf<IdentityReview?>(null) }
-    var session by remember { mutableStateOf<Session?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
-    var filter by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf("Overview") }
-    var samples by remember { mutableStateOf(emptyList<Sample>()) }
-    var metricsError by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        try { data = withContext(Dispatchers.IO) { vault.read() } }
-        catch (e: Exception) { error = "Cannot open the encrypted inventory. " + e.localizedMessage }
+@Composable private fun Workspace(vault:Vault,store:SessionStore){
+    val context=LocalContext.current
+    val prefs=remember{context.getSharedPreferences("workspace",0)}
+    var data by remember {mutableStateOf<Vault.Inventory?>(null)}
+    var selectedId by rememberSaveable {mutableStateOf<String?>(null)}
+    var tab by rememberSaveable {mutableStateOf(Page.Overview)}
+    var tool by rememberSaveable {mutableStateOf<Tool?>(null)}
+    var editing by remember {mutableStateOf<Host?>(null)}
+    var removing by remember {mutableStateOf<Host?>(null)}
+    var settings by remember {mutableStateOf(false)}
+    var alerts by remember {mutableStateOf(false)}
+    var broadcast by remember {mutableStateOf(false)}
+    var message by remember {mutableStateOf("")}
+    var privacy by remember {mutableStateOf(prefs.getBoolean("privacy",false))}
+    var drawer by rememberSaveable { mutableStateOf(false) }
+    var menu by remember {mutableStateOf(false)}
+    var container by remember {mutableStateOf("")}
+    val host=data?.hosts?.firstOrNull{it.id==selectedId}
+    val link=store.links[selectedId]
+    val session=link?.session
+    fun save(next:Vault.Inventory):Boolean=try{vault.write(next);data=next;true}catch(e:Exception){message=e.message.orEmpty();false}
+    fun retain(){if(store.keepAlive) runCatching{SessionService.retain(context,true)}.onFailure{message=it.message.orEmpty()}}
+    fun select(h:Host){drawer=false;selectedId=h.id;tab=Page.Overview;tool=null;container="";store.open(h,data?.pins?.get(h.endpoint));retain()}
+    fun fleet(){drawer=false;selectedId=null;tool=null;tab=Page.Overview;container=""}
+    LaunchedEffect(Unit){
+        store.keepAlive=prefs.getBoolean("keepAlive",false);store.tmux=prefs.getBoolean("tmux",false)
+        store.pollSeconds=prefs.getInt("poll",5);store.threshold=prefs.getInt("threshold",90)
+        try{val loaded=withContext(Dispatchers.IO){vault.read()};data=loaded
+            loaded.hosts.firstOrNull{it.id==selectedId}?.let{store.open(it,loaded.pins[it.endpoint])}
+        }catch(e:Exception){message="Could not open encrypted inventory: "+e.message}
     }
-    fun save(next: Vault.Inventory): Boolean {
-        return try { vault.write(next); data = next; true }
-        catch (e: Exception) { error = "Cannot save inventory. " + e.localizedMessage; false }
-    }
-    fun select(next: Host?) {
-        host = next; tab = "Overview"; review = null; error = ""; samples = emptyList(); metricsError = ""
-    }
-    BackHandler(host != null && editing == null && review == null) { select(null) }
-    val visible by rememberUpdatedState(foreground)
-    LaunchedEffect(host, attempt) {
-        val target = host ?: return@LaunchedEffect
-        val pin = data?.pins?.get(target.endpoint)
-        var opened: Session? = null
-        try {
-            busy = true; session = null; review = null; error = ""; samples = emptyList()
-            withContext(Dispatchers.IO) { opened = connect(target, pin) }
-            session = opened; busy = false
-            var previous: Sample? = null
-            while (isActive) {
-                if (!visible) { previous=null; delay(500); continue }
-                check(opened!!.isConnected) { "Connection closed" }
-                try {
-                    val point = withContext(Dispatchers.IO) { readSample(opened!!, previous) }
-                    samples = (samples + point).takeLast(48); previous = point; metricsError = ""
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { metricsError = "Linux metrics unavailable"; previous = null; samples = emptyList() }
-                delay(4000)
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (e: IdentityReview) { review = e }
-        catch (e: Exception) { error = e.localizedMessage ?: "SSH connection failed" }
-        finally { opened?.disconnect(); session = null; busy = false }
-    }
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xff153740), Ink, Color(0xff191c30))))
-        .safeDrawingPadding().imePadding().padding(horizontal = 18.dp)) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top=14.dp), verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (host == null) "Nodex" else host!!.name, fontWeight=FontWeight.SemiBold, fontSize=28.sp, color=Color.White)
-                    Text(host?.let { "${it.user}@${it.address} · ${it.port}" } ?: "SSH workspace", color=Muted, fontSize=13.sp)
+    BackHandler(host!=null){if(tab!=Page.Overview){tool=null;tab=Page.Overview}else fleet()}
+    BoxWithConstraints(Modifier.fillMaxSize()){
+        Ambient()
+        val wide=maxWidth>=760.dp
+        Row(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
+            if(wide && data!=null) HostRail(data!!.hosts,store,host?.id,privacy,::fleet,::select,{editing=Host()},{settings=true},{broadcast=true})
+            Column(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Row(Modifier.fillMaxWidth().padding(top=8.dp).clip(SurfaceShape).background(Brush.linearGradient(listOf(Color.White.copy(alpha=.085f),Color.White.copy(alpha=.025f)))).border(1.dp,Rim,SurfaceShape).padding(horizontal=6.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    if(!wide) IconButton(onClick={drawer=true}){Glyph(Mark.PanelLeft,"Open sidebar",Muted)}
+                    else if(host!=null) IconButton(onClick={fleet()}){Glyph(Mark.ArrowBack,"Back to fleet")}
+                    Column(Modifier.weight(1f)){
+                        if(host==null) Brand() else {
+                            Text(host.name,fontSize=21.sp,color=Paper,fontWeight=FontWeight.SemiBold,maxLines=1)
+                            Mono(if(privacy)"SSH host" else "${host.user}@${host.endpoint}")
+                        }
+                    }
+                    IconButton(onClick={alerts=true}){BadgedBox(badge={if(store.alerts.isNotEmpty()) Badge{Text(store.alerts.size.toString())}}){Glyph(Mark.Notifications,"Alerts",Muted)}}
+                    Box {
+                        IconButton(onClick={menu=true}){Glyph(Mark.MoreHoriz,"Workspace menu",Muted)}
+                        DropdownMenu(menu,{menu=false}){
+                            DropdownMenuItem({Text("Workspace settings")},{menu=false;settings=true})
+                            if(data!=null)DropdownMenuItem({Text("Broadcast command")},{menu=false;broadcast=true})
+                            if(host!=null){
+                                DropdownMenuItem({Text("Edit host")},{menu=false;editing=host})
+                                DropdownMenuItem({Text("Disconnect")},{menu=false;store.close(host.id);fleet()})
+                            }
+                        }
+                    }
                 }
-                if (host == null) Button(enabled=data!=null, onClick={ editing=Host() }) { Text("Add host") }
-                else TextButton(onClick={ select(null) }) { Text("Hosts") }
-            }
-            if (error.isNotBlank()) Glass {
-                SelectionContainer { Text(error, color=MaterialTheme.colorScheme.error) }
-                if (host!=null) TextButton(onClick={ attempt++ }) { Text("Reconnect") }
-            }
-            val inventory = data
-            val selected = host
-            if (selected == null && inventory != null) {
-                if (inventory.hosts.isEmpty()) Glass(Modifier.padding(top=26.dp)) {
-                    Text("No hosts yet", fontSize=23.sp, fontWeight=FontWeight.SemiBold, color=Color.White)
-                    Text("Add a Linux host to open a terminal, browse files, and see its live metrics.", color=Muted)
-                } else {
-                    if (inventory.hosts.size > 1) OutlinedTextField(filter, { filter=it }, Modifier.fillMaxWidth(),
-                        singleLine=true, label={ Text("Find a host") })
-                    LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                        items(inventory.hosts.filter { it.name.contains(filter,true) || it.address.contains(filter,true) },key={it.id}) { item ->
-                            Glass(Modifier.clickable { select(item) }) {
-                                Text(item.name, color=Color.White, fontSize=18.sp, fontWeight=FontWeight.SemiBold)
-                                Text("${item.user}@${item.address} · ${item.port}",color=Muted,fontFamily=FontFamily.Monospace,fontSize=12.sp)
-                                Row {
-                                    TextButton(onClick={ select(item) }) { Text("Connect") }
-                                    TextButton(onClick={ editing=item }) { Text("Edit") }
-                                    TextButton(onClick={ removing=item }) { Text("Remove") }
+                if(message.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically){Text(message,Modifier.weight(1f),color=Iris);TextButton(onClick={message=""}){Text("Dismiss")}}
+                if(host==null){
+                    if(data==null){if(message.isEmpty())LinearProgressIndicator(Modifier.fillMaxWidth())}
+                    else Column(Modifier.weight(1f)){
+                        FleetList(data!!.hosts,store,privacy,::select,{editing=it},{removing=it},{editing=Host()})
+                    }
+                }else{
+                    val status=link?.status ?: "Connecting"
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        DotStatus(status); if(host.group.isNotBlank())Mono(host.group)
+                        if(container.isNotBlank() && tab==Page.Terminal)TextButton(onClick={container=""}){Text("Exit container")}
+                    }
+                    if(session==null)Glass{
+                        if(status in listOf("Connecting","Reconnecting")) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint)
+                        Text(link?.error?.takeIf{it.isNotBlank()} ?: status,color=Paper)
+                        if(status=="Offline")TextButton(onClick={store.open(host,data!!.pins[host.endpoint],true)}){Text("Reconnect")}
+                    }
+                    if(session!=null){
+                        key(session){
+                            SectionTabs(tab,tool){page,section->tab=page;tool=section}
+                            var terminalOpened by remember {mutableStateOf(tab==Page.Terminal)}
+                            LaunchedEffect(tab){if(tab==Page.Terminal)terminalOpened=true}
+                            Box(Modifier.weight(1f).fillMaxWidth()){
+                                if(terminalOpened) Box(if(tab==Page.Terminal)Modifier.fillMaxSize() else Modifier.size(0.dp).clipToBounds()){
+                                    TerminalPane(session,tab==Page.Terminal,container,store.tmux)
+                                }
+                                if(tab!=Page.Terminal) AnimatedContent(targetState=tab to tool,transitionSpec={
+                                    (fadeIn(tween(145))+slideInVertically(tween(145)){it/45}) togetherWith fadeOut(tween(75))
+                                },label="workspace pane"){(page,task)->
+                                    when(page){
+                                        Page.Overview->Overview(link,privacy,{tab=Page.Terminal},{tab=Page.Files})
+                                        Page.Files->FilesPane(session)
+                                        Page.Tools->if(task!=null)Column{
+                                            TextButton(onClick={tool=null}){Text("‹  All tools")}
+                                            if(task==Tool.Commands)CommandPane(session,vault) else Operations(session,task,host){id->container=id;tab=Page.Terminal}
+                                        }
+                                        else->Unit
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            } else if (selected != null) {
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                val active = session
-                if (active != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
-                        listOf("Overview","Terminal","Files").forEach { name ->
-                            FilterChip(tab==name,{tab=name},{ Text(name) })
+            }
+        }
+        if(!wide && drawer && data!=null){
+            BackHandler { drawer=false }
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.48f)).clickable{drawer=false})
+        }
+        androidx.compose.animation.AnimatedVisibility(visible=!wide && drawer && data!=null,
+            enter=slideInHorizontally(tween(180)){-it}+fadeIn(tween(110)),
+            exit=slideOutHorizontally(tween(140)){-it}+fadeOut(tween(100))){
+            Box(Modifier.fillMaxHeight().background(Ink).safeDrawingPadding()){
+                HostRail(data?.hosts.orEmpty(),store,host?.id,privacy,::fleet,::select,
+                    {drawer=false;editing=Host()},{drawer=false;settings=true},{drawer=false;broadcast=true})
+            }
+        }
+    }
+    editing?.let{h->HostEditor(h,{editing=null}){updated->
+        val inv=data ?: return@HostEditor
+        if(save(inv.copy(hosts=if(inv.hosts.any{it.id==updated.id})inv.hosts.map{if(it.id==updated.id)updated else it} else inv.hosts+updated))){
+            if(store.links[updated.id]!=null) store.open(updated,inv.pins[updated.endpoint],true)
+            editing=null
+        }
+    }}
+    removing?.let{h->AlertDialog(onDismissRequest={removing=null},title={Text("Remove "+h.name+"?")},text={Text("Remove the saved host and close its connection on this device.")},
+        confirmButton={TextButton(onClick={val inv=data!!;if(save(inv.copy(hosts=inv.hosts.filterNot{it.id==h.id}))){store.close(h.id);if(selectedId==h.id)fleet();removing=null}}){Text("Remove")}},
+        dismissButton={TextButton(onClick={removing=null}){Text("Cancel")}})}
+    link?.review?.let{identity->AlertDialog(onDismissRequest={store.close(link.host.id);fleet()},title={Text(if(identity.changed)"Host key changed" else "Verify host key")},
+        text={Column{Text("Compare this fingerprint with the VPS console.");SelectionContainer{Mono(identity.fingerprint,Mint)}}},
+        confirmButton={TextButton(onClick={val inv=data!!;if(save(inv.copy(pins=inv.pins+(link.host.endpoint to identity.line)))){store.open(link.host,identity.line,true);retain()}}){Text("Verified · connect")}},
+        dismissButton={TextButton(onClick={store.close(link.host.id);fleet()}){Text("Cancel")}})}
+    if(alerts)AlertDialog(onDismissRequest={alerts=false},title={Text("Fleet alerts")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+        if(store.alerts.isEmpty())Text("Connection changes and resource alerts from active hosts appear here.",color=Muted)
+        store.alerts.forEach{Text(it,Modifier.padding(vertical=5.dp),fontSize=13.sp)}
+    }},confirmButton={TextButton(onClick={alerts=false}){Text("Done")}})
+    if(settings && data!=null)WorkspaceSettings(data!!,store,privacy,{privacy=it;prefs.edit().putBoolean("privacy",it).apply()},{next->save(next)},{settings=false})
+    if(broadcast)BroadcastPane(store,{broadcast=false})
+}
+
+@Composable private fun Brand(){
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Icon(painterResource(R.drawable.nodex_brand),null,Modifier.size(36.dp),tint=Color.Unspecified)
+        Column{Text("Nodex",color=Paper,fontWeight=FontWeight.Bold,fontSize=21.sp,lineHeight=23.sp,letterSpacing=(-.7).sp);Text("SSH workspace",color=Muted,fontSize=11.sp,lineHeight=14.sp)}
+    }
+}
+@Composable private fun FleetSummary(count:Int,store:SessionStore){
+    val online=store.links.values.filter{it.session!=null}
+    val samples=online.mapNotNull{it.samples.lastOrNull()}
+    fun mean(values:List<Float>)=pct(values.takeIf{it.isNotEmpty()}?.average()?.toFloat())
+    val metrics=listOf(Triple("Total servers",count.toString(),Mark.Dns),Triple("Online",online.size.toString(),Mark.Wifi),
+        Triple("Average CPU",mean(samples.mapNotNull{it.cpu}),Mark.Memory),Triple("Average RAM",mean(samples.mapNotNull{it.ram}),Mark.PieChartOutline))
+    BoxWithConstraints {
+        val perRow=if(maxWidth<520.dp)2 else 4
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            metrics.chunked(perRow).forEach{row->
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){row.forEach{(label,value,icon)->
+                    Glass(Modifier.weight(1f)){
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Glyph(icon,null,when(icon){Mark.Memory->Color(BuildConfig.CPU);Mark.PieChartOutline->Color(BuildConfig.RAM);else->Mint},16.dp)
+                            Text(label,color=Muted,fontSize=12.sp)
                         }
+                        Text(value,color=Paper,fontSize=25.sp,fontWeight=FontWeight.SemiBold)
                     }
-                    when(tab) {
-                        "Overview" -> Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                            Glass {
-                                Text("Connected", color=Mint)
-                                Text(active.serverVersion, color=Muted, fontFamily=FontFamily.Monospace, fontSize=12.sp)
-                            }
-                            Glass {
-                                Text("Live usage", color=Color.White, fontSize=18.sp)
-                                val last=samples.lastOrNull()
-                                Text("CPU  ${percent(last?.cpu)}     RAM  ${percent(last?.ram)}", color=Muted)
-                                UsageChart(samples)
-                                Text(metricsError.ifBlank { if (samples.size < 2) "Waiting for samples" else "CPU in mint · RAM in lavender" }, color=Muted,fontSize=12.sp)
-                            }
-                        }
-                        "Terminal" -> TerminalPane(active)
-                        "Files" -> FilesPane(active)
-                    }
+                }}
+            }
+        }
+    }
+}
+@Composable private fun HostRail(hosts:List<Host>,store:SessionStore,selected:String?,privacy:Boolean,fleet:()->Unit,
+    select:(Host)->Unit,add:()->Unit,settings:()->Unit,broadcast:()->Unit){
+    Column(Modifier.width(254.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(BuildConfig.RAIL_TOP),Color(BuildConfig.RAIL_BOTTOM))))
+        .border(1.dp,Rim).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Brand()
+        HorizontalDivider(color=Rim)
+        RailEntry(Mark.GridView,"Fleet overview",selected==null,fleet)
+        Row(verticalAlignment=Alignment.CenterVertically){Text("Servers",Modifier.weight(1f),fontWeight=FontWeight.SemiBold,color=Muted)
+            IconButton(onClick=add){Glyph(Mark.Add,"Add host")}}
+        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            hosts.groupBy{it.group}.forEach{(group,members)->
+                if(group.isNotBlank())item{Mono(group)}
+                items(members,key={it.id}){h->
+                    RailEntry(Mark.Dns,h.name,h.id==selected,{select(h)},if(privacy)null else h.endpoint,store.links[h.id]?.session!=null)
                 }
             }
         }
-    }
-    editing?.let { original -> HostEditor(original, { editing=null }, { updated ->
-        val inventory=data ?: return@HostEditor
-        if (save(inventory.copy(hosts=if(inventory.hosts.any { it.id==updated.id }) inventory.hosts.map { if(it.id==updated.id) updated else it } else inventory.hosts + updated))) editing=null
-    }) }
-    removing?.let { target -> AlertDialog(onDismissRequest={removing=null}, title={Text("Remove ${target.name}?")},
-        text={Text("This removes the saved connection from this device.")}, confirmButton={TextButton(onClick={
-            data?.let { if(save(it.copy(hosts=it.hosts.filterNot { h -> h.id==target.id }))) removing=null }
-        }){Text("Remove")}}, dismissButton={TextButton(onClick={removing=null}){Text("Cancel")}}) }
-    review?.let { identity ->
-        AlertDialog(onDismissRequest={select(null)},title={Text(if(identity.changed) "Host key changed" else "Verify host key")},
-            text={Column { Text("Compare this SHA256 fingerprint with the host’s console before connecting.")
-                SelectionContainer { Text(identity.fingerprint, fontFamily=FontFamily.Monospace, color=Mint) } }},
-            confirmButton={TextButton(onClick={ val target=host; val inventory=data
-                if(target!=null && inventory!=null && save(inventory.copy(pins=inventory.pins+(target.endpoint to identity.line)))) { review=null; attempt++ }
-            }) { Text("Verified · connect") }}, dismissButton={TextButton(onClick={select(null)}) { Text("Cancel") }})
+        HorizontalDivider(color=Rim)
+        RailEntry(Mark.Terminal,"Broadcast command",false,broadcast)
+        RailEntry(Mark.Settings,"Workspace settings",false,settings)
     }
 }
-
-private fun percent(n: Float?) = n?.let { String.format(Locale.getDefault(),"%.1f%%",it) } ?: "—"
-
-@Composable private fun UsageChart(samples: List<Sample>) {
-    Canvas(Modifier.fillMaxWidth().height(135.dp)) {
-        for (i in 0..4) drawLine(Color.White.copy(alpha=.08f), Offset(0f,size.height*i/4),Offset(size.width,size.height*i/4))
-        if(samples.size<2) return@Canvas
-        val start=samples.first().at; val span=(samples.last().at-start).coerceAtLeast(1)
-        fun plot(color: Color, value: (Sample)->Float?) {
-            var previous: Offset?=null
-            samples.forEach { s ->
-                val point=value(s)?.let { Offset(size.width*(s.at-start)/span, size.height*(1f-it.coerceIn(0f,100f)/100f)) }
-                if(previous!=null && point!=null) drawLine(color,previous!!,point,2.dp.toPx())
-                previous=point
+@Composable private fun RailEntry(icon:Mark,label:String,active:Boolean,action:()->Unit,detail:String?=null,online:Boolean=false){
+    val shape=RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(if(active)Mint.copy(alpha=.12f) else Color.Transparent)
+        .clickable(onClick=action).padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+        Glyph(icon,null,if(active) Mint else Muted,18.dp)
+        Column(Modifier.weight(1f)){Text(label,color=Paper,fontSize=14.sp,maxLines=1);if(detail!=null)Mono(detail)}
+        if(online)Box(Modifier.size(7.dp).background(Mint,CircleShape))
+    }
+}
+private data class Section(val page:Page,val tool:Tool?=null){
+    val label get()=tool?.title ?: page.label
+    val mark get()=tool?.glyph ?: page.icon
+}
+private val sections=listOf(Section(Page.Overview))+listOf(Tool.History,Tool.Security,Tool.Processes,Tool.Containers,Tool.Services,Tool.Network).map{Section(Page.Tools,it)}+
+    listOf(Section(Page.Files),Section(Page.Terminal),Section(Page.Tools,Tool.Schedule),Section(Page.Tools,Tool.Commands))
+@Composable private fun SectionTabs(page:Page,tool:Tool?,select:(Page,Tool?)->Unit){
+    val index=sections.indexOfFirst{it.page==page && (page!=Page.Tools || it.tool==tool)}
+    val state=rememberLazyListState()
+    var expanded by remember{mutableStateOf(false)}
+    LaunchedEffect(index){if(index>=0 && state.layoutInfo.visibleItemsInfo.none{it.index==index && it.offset>=0 && it.offset+it.size<=state.layoutInfo.viewportEndOffset})state.animateScrollToItem(index)}
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha=.045f)).border(1.dp,Rim,RoundedCornerShape(14.dp)),
+        verticalAlignment=Alignment.CenterVertically){
+        LazyRow(Modifier.weight(1f),state=state,contentPadding=PaddingValues(4.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+            itemsIndexed(sections){i,section->
+                val tint by androidx.compose.animation.animateColorAsState(if(i==index)Mint else Muted,label="Tab color")
+                Row(Modifier.clip(RoundedCornerShape(10.dp)).background(if(i==index)Mint.copy(alpha=.12f)else Color.Transparent)
+                    .clickable{select(section.page,section.tool)}.padding(horizontal=11.dp,vertical=10.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Glyph(section.mark,null,tint,16.dp);Text(section.label,color=tint,fontSize=13.sp)
+                }
             }
         }
-        plot(Mint) { it.cpu }; plot(Iris) { it.ram }
+        Box{
+            IconButton(onClick={expanded=true}){Glyph(Mark.GridView,"Server sections",Muted,18.dp)}
+            DropdownMenu(expanded,{expanded=false}){sections.forEach{s->
+                DropdownMenuItem({Text(s.label)},leadingIcon={Glyph(s.mark,null)},onClick={expanded=false;select(s.page,s.tool)})
+            }}
+        }
     }
 }
-
-@Composable private fun HostEditor(initial: Host, close: ()->Unit, save: (Host)->Unit) {
-    var h by remember(initial) { mutableStateOf(initial) }
-    var port by remember { mutableStateOf(h.port.toString()) }
-    var error by remember { mutableStateOf("") }
-    val context=LocalContext.current
-    val scope=rememberCoroutineScope()
-    val keyPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if(uri!=null) scope.launch { try {
-            val key=withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.bufferedReader().use {
-                val chars=CharArray(65537); var used=0
-                while(used < chars.size) { val n=it.read(chars,used,chars.size-used); if(n<0) break; used+=n }
-                require(used in 1..65536) { "Select a private key under 64 KiB" }; String(chars,0,used)
-            } }; h=h.copy(privateKey=key); error=""
-        } catch(e:Exception) { error=e.localizedMessage.orEmpty() } }
+@Composable private fun FleetList(hosts:List<Host>,store:SessionStore,privacy:Boolean,select:(Host)->Unit,edit:(Host)->Unit,remove:(Host)->Unit,add:()->Unit) {
+    var q by rememberSaveable{mutableStateOf("")}
+    LazyColumn(contentPadding=PaddingValues(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        item{SectionTitle("Fleet overview")}
+        item{FleetSummary(hosts.size,store)}
+        if(hosts.isEmpty())item{EmptyFleet(add)} else {
+            item{Row(verticalAlignment=Alignment.CenterVertically){Text("Your hosts",Modifier.weight(1f),fontWeight=FontWeight.SemiBold,color=Paper);TextButton(onClick=add){Glyph(Mark.Add,null);Text("Add host")}}}
+            if(hosts.size>1)item{OutlinedTextField(q,{q=it},Modifier.fillMaxWidth(),singleLine=true,leadingIcon={Glyph(Mark.Search,null,Muted)},placeholder={Text("Find a host or group")})}
+            val matches=hosts.filter{(it.name+" "+it.group+" "+it.address).contains(q,true)}
+            if(matches.isEmpty())item{Text("No matching hosts",color=Muted)}
+            items(matches,key={it.id}){h->
+                var actions by remember{mutableStateOf(false)}
+                Glass(Modifier.clickable{select(h)}){Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)){
+                    IconTile(Mark.Dns)
+                    Column(Modifier.weight(1f)){Text(h.name,color=Paper,fontWeight=FontWeight.SemiBold);Mono(if(privacy)"SSH host" else h.user+"@"+h.endpoint)}
+                    Box{IconButton(onClick={actions=true}){Glyph(Mark.MoreVert,"Host actions",Muted)}
+                        DropdownMenu(actions,{actions=false}){DropdownMenuItem({Text("Edit host")},{actions=false;edit(h)});DropdownMenuItem({Text("Remove host")},{actions=false;remove(h)})}}
+                };HorizontalDivider(color=Rim);Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){DotStatus(store.links[h.id]?.status ?: "Saved");if(h.group.isNotBlank())Mono(h.group)}}
+            }
+        }
     }
-    AlertDialog(onDismissRequest=close,title={Text(if(initial.address.isEmpty()) "Add host" else "Edit host")},
-        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            OutlinedTextField(h.name,{h=h.copy(name=it)},label={Text("Display name")},singleLine=true)
-            OutlinedTextField(h.address,{h=h.copy(address=it)},label={Text("Hostname or IP")},singleLine=true)
-            OutlinedTextField(port,{port=it},label={Text("Port")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-            OutlinedTextField(h.user,{h=h.copy(user=it)},label={Text("Username")},singleLine=true)
-            OutlinedTextField(h.password,{h=h.copy(password=it)},label={Text(if(h.privateKey.isBlank()) "Password" else "Key passphrase")},singleLine=true,
-                visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
-            TextButton(onClick={keyPicker.launch(arrayOf("*/*"))}) { Text(if(h.privateKey.isBlank()) "Choose private key" else "Replace private key") }
-            if(h.privateKey.isNotBlank()) TextButton(onClick={h=h.copy(privateKey="")}) { Text("Use password instead") }
-            if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
-        }},dismissButton={TextButton(onClick=close){Text("Cancel")}},confirmButton={
-            TextButton(enabled=h.address.isNotBlank() && h.user.isNotBlank() && port.toIntOrNull() in 1..65535,onClick={
-                val address=h.address.trim().removeSurrounding("[","]")
-                save(h.copy(address=address,user=h.user.trim(),port=port.toInt(),name=h.name.trim().ifBlank{address}))
-            }) { Text("Save host") }
-        })
+}
+@Composable private fun EmptyFleet(add:()->Unit){
+    Glass{
+        Box(Modifier.fillMaxWidth().height(108.dp),contentAlignment=Alignment.Center){
+            for(d in listOf(98,74,52)) Box(Modifier.size(d.dp).border(1.dp,Mint.copy(alpha=if(d==52).25f else .08f),CircleShape))
+            IconTile(Mark.Dns)
+        }
+        Text("Connect your first host",fontSize=23.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.SemiBold,color=Paper)
+        Text("Open a shell, manage services, and follow live resource usage over SSH.",fontSize=14.sp,color=Muted)
+        FilledTonalButton(onClick=add,colors=ButtonDefaults.filledTonalButtonColors(containerColor=Color(0xff275b5e),contentColor=Paper)){
+            Glyph(Mark.Add,null,Mint,17.dp);Spacer(Modifier.width(6.dp));Text("Add host")
+        }
+    }
+}
+@Composable private fun Overview(link:SessionStore.Link,privacy:Boolean,terminal:()->Unit,files:()->Unit){
+    val s=link.samples.lastOrNull()
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=8.dp)){
+        item{SectionTitle("Server overview",s?.os)}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            listOf(Triple("CPU",pct(s?.cpu),Mark.Memory),Triple("Memory",pct(s?.ram),Mark.PieChartOutline),Triple("Root disk",pct(s?.disk),Mark.Storage)).forEach{(title,value,icon)->
+                Glass(Modifier.weight(1f)){Glyph(icon,null,if(title=="Memory")Iris else Mint,17.dp);Text(value,color=Paper,fontSize=19.sp,fontWeight=FontWeight.SemiBold);Text(title,color=Muted,fontSize=11.sp)}
+            }
+        }}
+        item{Glass{Text("Live usage",color=Paper,fontWeight=FontWeight.SemiBold);Mono("CPU · cyan     RAM · indigo");Lines(link.samples);Text(link.metricsError.ifBlank{if(link.samples.size<2)"Waiting for a second sample" else "Uptime  "+s?.uptime+"     Load  "+s?.load},fontSize=11.sp,color=Muted)}}
+        item{Glass{Text("Network traffic",fontWeight=FontWeight.SemiBold,color=Paper);Mono("↓ "+rate(s?.rxRate)+"     ↑ "+rate(s?.txRate));Lines(link.samples,true)}}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick=terminal,modifier=Modifier.weight(1f)){Text("Open terminal")};OutlinedButton(onClick=files,modifier=Modifier.weight(1f)){Text("Browse files")}}}
+    }
 }

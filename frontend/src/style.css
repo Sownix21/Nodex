@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./workspace-theme.css";
 
 @font-face {
   font-family: "Vazirmatn";
@@ -48,8 +49,8 @@
 }
 .nodex-shell {
   background:
-    radial-gradient(ellipse at 7% -15%, #20464d 0%, transparent 54%),
-    radial-gradient(ellipse at 98% 95%, #25253b 0%, transparent 50%), #09151c;
+    radial-gradient(ellipse at 7% -15%, var(--nodex-teal-glow) 0%, transparent 54%),
+    radial-gradient(ellipse at 98% 95%, var(--nodex-iris-glow) 0%, transparent 50%), var(--nodex-ink);
   font-variant-numeric: tabular-nums;
 }
 .nodex-shell > .pointer-events-none.fixed { display: none; }
@@ -64,15 +65,15 @@
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 10px 32px rgb(1 9 13 / 12%);
 }
 .nodex-mark { background: linear-gradient(145deg, #36616a, #12353f); border: 1px solid #76ada680; color: #a6e9dc; }
-.nodex-primary { background: linear-gradient(120deg,#255d61,#205153); border:1px solid #80cbbb75; color:#defbf4; }
-.nodex-shell .text-cyan-300, .nodex-shell .text-cyan-400 { color:#9ce6d7; }
+.nodex-primary { background: linear-gradient(120deg,var(--nodex-primary),var(--nodex-primary-end)); border:1px solid #80cbbb75; color:#defbf4; }
+.nodex-shell .text-cyan-300, .nodex-shell .text-cyan-400 { color:var(--nodex-mint); }
 .nodex-shell button, .nodex-shell [role=button] {
   transition-property: background-color,color,border-color,opacity,transform;
   transition-duration: 120ms;
 }
 .nodex-shell button:active:not(:disabled) { transform: translateY(1px) }
 button:focus-visible, summary:focus-visible, input:focus-visible {
-  outline: 2px solid #9ce6d7; outline-offset: 3px;
+  outline: 2px solid var(--nodex-mint); outline-offset: 3px;
 }
 @keyframes surface-in { from { opacity:.45; transform:translateY(4px) } to { opacity:1; transform:none } }
 .nodex-pane, .nodex-shell .fixed.inset-0 > .shadow-2xl { animation:surface-in 155ms ease-out both; }

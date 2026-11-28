@@ -1,0 +1,135 @@
+"""Exercise the signed release through its normal UI against the runner's disposable OpenSSH host."""
+import os
+import re
+import shlex
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PACKAGE = "io.github.sownix21.nodex"
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], text=True, timeout=25)
+
+
+def shell(*args):
+    return adb("shell", shlex.join(args))
+
+
+def find(label=None, resource=None, class_name=None, timeout=35):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            adb("shell", "uiautomator dump /sdcard/window.xml >/dev/null")
+            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
+            for node in root.iter("node"):
+                a = node.attrib
+                if label and label not in (a["text"], a["content-desc"]):
+                    continue
+                if resource and a["resource-id"] != resource:
+                    continue
+                if class_name and a["class"] != class_name:
+                    continue
+                bounds = list(map(int, re.findall(r"\d+", a["bounds"])))
+                if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                    return bounds
+        except (ET.ParseError, subprocess.SubprocessError):
+            pass
+        time.sleep(.4)
+    if 'root' in locals():
+        print("Visible labels:", [node.get("text") or node.get("content-desc") for node in root.iter("node") if node.get("text") or node.get("content-desc")],flush=True)
+    raise AssertionError(f"Missing UI element: {label or resource or class_name}")
+
+
+def tap(**query):
+    x1, y1, x2, y2 = find(**query)
+    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def text(value):
+    shell("input", "text", value.replace(" ", "%s"))
+
+
+def hide_keyboard():
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(.4)
+
+
+def section(label):
+    tap(label="Server sections")
+    tap(label=label)
+
+
+def edit(field, value, replace=False):
+    tap(resource=field)
+    if replace:
+        shell("input", "keyevent", "KEYCODE_MOVE_END")
+        for _ in range(2):
+            shell("input", "keyevent", "KEYCODE_DEL")
+    text(value)
+    hide_keyboard()
+
+
+def terminal_command(command):
+    x1, y1, x2, y2 = find(class_name="android.webkit.WebView")
+    shell("input", "tap", str((x1 + x2) // 2), str(y1 + min(35, (y2-y1)//2)))
+    time.sleep(.7)
+    text(command)
+    shell("input", "keyevent", "KEYCODE_ENTER")
+    time.sleep(.5)
+
+
+def proof(name):
+    marker = Path(os.environ["SMOKE_PROOFS"]) / name
+    for _ in range(40):
+        if marker.is_file():
+            print("Verified",name,flush=True)
+            return
+        time.sleep(.5)
+    raise AssertionError("SSH shell did not create "+name)
+
+
+def main():
+    adb("install", "-r", "dist/Nodex-android.apk")
+    shell("wm","size","1080x2340")
+    shell("wm","density","360")
+    shell("settings","put","secure","show_ime_with_hard_keyboard","1")
+    shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    tap(label="Add host")
+    edit("display_name", "Release QA")
+    edit("hostname", "10.0.2.2")
+    edit("port", "2222", replace=True)
+    edit("username", "nodexqa")
+    edit("password", os.environ["SMOKE_PASSWORD"])
+    tap(label="Save host")
+    tap(label="Release QA")
+    tap(label="Verified · connect")
+    find(label="Online")
+    section("Terminal")
+    # Wait until the PTY is attached; the key row becomes enabled.
+    time.sleep(3)
+    path = os.environ["SMOKE_PROOFS"]
+    terminal_command("export NDPROOF="+path+"; touch "+path+"/first")
+    proof("first")
+    hide_keyboard()
+    section("Files")
+    find(label="readme.txt")
+    section("Terminal")
+    terminal_command("touch \"$NDPROOF/retained\"")
+    proof("retained")
+    hide_keyboard()
+    section("Processes")
+    find(label="Filter processes")
+    print("Passed release SSH, terminal input, retained shell, SFTP and process navigation",flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        logs = adb("logcat", "-d", "-s", "AndroidRuntime:E", "chromium:E")
+        print(logs[-6000:])
+        raise

@@ -50,12 +50,12 @@ export default function LiveCharts({ currentHistory, isPro, t }: {currentHistory
             <AreaChart data={currentHistory}>
               <defs>
                 <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#22d3ee" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--nodex-cpu)" stopOpacity={0.35} />
+                  <stop offset="95%" stopColor="var(--nodex-cpu)" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="ramGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#818cf8" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#818cf8" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--nodex-ram)" stopOpacity={0.35} />
+                  <stop offset="95%" stopColor="var(--nodex-ram)" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
@@ -74,7 +74,7 @@ export default function LiveCharts({ currentHistory, isPro, t }: {currentHistory
                 type="linear"
                 dataKey="cpu"
                 name="CPU"
-                stroke="#22d3ee"
+                stroke="var(--nodex-cpu)"
                 strokeWidth={2}
                 fill="url(#cpuGrad)"
                 isAnimationActive={false}
@@ -83,7 +83,7 @@ export default function LiveCharts({ currentHistory, isPro, t }: {currentHistory
                 type="linear"
                 dataKey="ram"
                 name="RAM"
-                stroke="#818cf8"
+                stroke="var(--nodex-ram)"
                 strokeWidth={2}
                 fill="url(#ramGrad)"
                 isAnimationActive={false}
@@ -113,12 +113,12 @@ export default function LiveCharts({ currentHistory, isPro, t }: {currentHistory
               <AreaChart data={currentHistory}>
                 <defs>
                   <linearGradient id="rxGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#34d399" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--nodex-rx)" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="var(--nodex-rx)" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="txGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#38bdf8" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--nodex-tx)" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="var(--nodex-tx)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
@@ -137,7 +137,7 @@ export default function LiveCharts({ currentHistory, isPro, t }: {currentHistory
                   type="linear"
                   dataKey="rx"
                   name={t.download}
-                  stroke="#34d399"
+                  stroke="var(--nodex-rx)"
                   strokeWidth={2}
                   fill="url(#rxGrad)"
                   isAnimationActive={false}
@@ -146,7 +146,7 @@ export default function LiveCharts({ currentHistory, isPro, t }: {currentHistory
                   type="linear"
                   dataKey="tx"
                   name={t.upload}
-                  stroke="#38bdf8"
+                  stroke="var(--nodex-tx)"
                   strokeWidth={2}
                   fill="url(#txGrad)"
                   isAnimationActive={false}

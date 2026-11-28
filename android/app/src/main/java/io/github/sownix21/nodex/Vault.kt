@@ -16,10 +16,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 data class Host(val id: String = UUID.randomUUID().toString(), val name: String = "", val address: String = "",
-                val port: Int = 22, val user: String = "", val password: String = "", val privateKey: String = "") {
+                val port: Int = 22, val user: String = "", val password: String = "", val privateKey: String = "", val group: String = "", val proxyHost: String = "", val proxyPort: Int = 1080, val proxyUser: String = "", val proxyPass: String = "", val desktop:String = "{}") {
     val endpoint get() = if (port == 22) address else "[$address]:$port"
     fun json() = JSONObject().put("id", id).put("name", name).put("address", address).put("port", port)
-        .put("user", user).put("password", password).put("key", privateKey)
+        .put("user", user).put("password", password).put("key", privateKey).put("group",group).put("proxyHost",proxyHost).put("proxyPort",proxyPort).put("proxyUser",proxyUser).put("proxyPass",proxyPass).put("desktop",desktop)
 }
 
 class Vault(context: Context) {
@@ -33,6 +33,14 @@ class Vault(context: Context) {
             generateKey()
         }
     }
+    fun encrypt(bytes:ByteArray):ByteArray {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.ENCRYPT_MODE,key)}
+        return cipher.iv+cipher.doFinal(bytes)
+    }
+    fun decrypt(bytes:ByteArray):ByteArray {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,bytes.copyOfRange(0,12)))}
+        return cipher.doFinal(bytes,12,bytes.size-12)
+    }
     data class Inventory(val hosts: List<Host>, val pins: Map<String, String>)
     fun read(): Inventory {
         val bytes = try { file.readFully() } catch (_: java.io.FileNotFoundException) { return Inventory(emptyList(), emptyMap()) }
@@ -42,7 +50,7 @@ class Vault(context: Context) {
         val hosts = data.getJSONArray("hosts")
         val pins = data.getJSONObject("pins")
         return Inventory(List(hosts.length()) { i -> hosts.getJSONObject(i).run {
-            Host(getString("id"), getString("name"), getString("address"), getInt("port"), getString("user"), getString("password"), getString("key"))
+            Host(getString("id"), getString("name"), getString("address"), getInt("port"), getString("user"), getString("password"), getString("key"),optString("group"),optString("proxyHost"),optInt("proxyPort",1080),optString("proxyUser"),optString("proxyPass"),optString("desktop","{}"))
         } }, pins.keys().asSequence().associateWith { pins.getString(it) })
     }
     fun write(data: Inventory) {

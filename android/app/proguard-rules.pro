@@ -11,3 +11,6 @@
 -dontwarn com.github.luben.zstd.**
 # Android uses password and public-key authentication. Kerberos is unavailable.
 -dontwarn org.ietf.jgss.**
+
+# JavaScript calls these names from the packaged terminal renderer.
+-keepclassmembers class io.github.sownix21.nodex.ShellInput { @android.webkit.JavascriptInterface <methods>; }
