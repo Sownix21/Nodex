@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.webkit.*
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -234,7 +233,7 @@ fun TerminalPane(
                 withContext(NonCancellable + Dispatchers.IO) { ch?.disconnect() }
             }
         }
-        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Ink)) {
+        Column(Modifier.fillMaxSize().glassShell(RoundedCornerShape(24.dp)).padding(1.dp)) {
             if (problem.isNotBlank()) {
                 Text(problem, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = { generation++ }) { Text("Reopen terminal") }
@@ -259,7 +258,12 @@ fun TerminalPane(
                     },
                 )
             }
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
                 TextButton(
                     enabled = attached && problem.isBlank(),
                     onClick = {

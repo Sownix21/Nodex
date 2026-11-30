@@ -30,8 +30,8 @@ android {
         Regex("""--nodex-([a-z-]+): #([a-f0-9]{6});""").findAll(palette).forEach { color ->
             buildConfigField("int",color.groupValues[1].uppercase().replace('-','_'),"0xff" + color.groupValues[2])
         }
-        versionCode = 600
-        versionName = "0.6.0"
+        versionCode = 601
+        versionName = "0.6.1"
     }
     signingConfigs {
         System.getenv("NODEX_KEYSTORE")?.let { path ->

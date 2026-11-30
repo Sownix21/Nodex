@@ -7,7 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -58,6 +58,14 @@ class MainActivity : ComponentActivity() {
         val vault = Vault(this)
         setContent {
             MaterialTheme(
+                shapes =
+                    Shapes(
+                        extraSmall = RoundedCornerShape(12.dp),
+                        small = RoundedCornerShape(16.dp),
+                        medium = RoundedCornerShape(20.dp),
+                        large = RoundedCornerShape(26.dp),
+                        extraLarge = RoundedCornerShape(32.dp),
+                    ),
                 colorScheme =
                     darkColorScheme(
                         primary = Mint,
@@ -67,7 +75,7 @@ class MainActivity : ComponentActivity() {
                         surfaceContainerHigh = Color(0xff1d313b),
                         onSurface = Paper,
                         onPrimary = Ink,
-                    )
+                    ),
             ) {
                 Workspace(vault, store)
             }
@@ -177,16 +185,7 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                 Row(
                     Modifier.fillMaxWidth()
                         .padding(top = 8.dp)
-                        .clip(SurfaceShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color.White.copy(alpha = .085f),
-                                    Color.White.copy(alpha = .025f),
-                                )
-                            )
-                        )
-                        .border(1.dp, Rim, SurfaceShape)
+                        .glassShell(RoundedCornerShape(24.dp))
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -333,10 +332,20 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                                     AnimatedContent(
                                         targetState = tab to tool,
                                         transitionSpec = {
-                                            (fadeIn(tween(145)) +
-                                                slideInVertically(tween(145)) {
-                                                    it / 45
-                                                }) togetherWith fadeOut(tween(75))
+                                            val forward =
+                                                sections.indexOf(
+                                                    Section(targetState.first, targetState.second)
+                                                ) >=
+                                                    sections.indexOf(
+                                                        Section(
+                                                            initialState.first,
+                                                            initialState.second,
+                                                        )
+                                                    )
+                                            (fadeIn(tween(160)) +
+                                                slideInHorizontally(tween(180)) {
+                                                    if (forward) it / 18 else -it / 18
+                                                }) togetherWith fadeOut(tween(85))
                                         },
                                         label = "workspace pane",
                                     ) { (page, task) ->
@@ -368,20 +377,37 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                 }
             }
         }
-        if (!wide && drawer && data != null) {
-            BackHandler { drawer = false }
+        val drawerVisible = !wide && drawer && data != null
+        BackHandler(drawerVisible) { drawer = false }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = drawerVisible,
+            enter = fadeIn(tween(165)),
+            exit = fadeOut(tween(135)),
+        ) {
             Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .48f)).clickable {
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .46f)).clickable(
+                    interactionSource = null,
+                    indication = null,
+                ) {
                     drawer = false
                 }
             )
         }
         androidx.compose.animation.AnimatedVisibility(
-            visible = !wide && drawer && data != null,
-            enter = slideInHorizontally(tween(180)) { -it } + fadeIn(tween(110)),
-            exit = slideOutHorizontally(tween(140)) { -it } + fadeOut(tween(100)),
+            visible = drawerVisible,
+            enter =
+                slideInHorizontally(tween(215, easing = FastOutSlowInEasing)) { -it } +
+                    fadeIn(tween(105)),
+            exit =
+                slideOutHorizontally(tween(155, easing = FastOutLinearInEasing)) { -it } +
+                    fadeOut(tween(135)),
         ) {
-            Box(Modifier.fillMaxHeight().background(Ink).safeDrawingPadding()) {
+            Box(
+                Modifier.safeDrawingPadding()
+                    .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Ink)
+            ) {
                 HostRail(
                     data?.hosts.orEmpty(),
                     store,
@@ -558,7 +584,11 @@ private fun FleetSummary(count: Int, store: SessionStore) {
             Triple("Average RAM", mean(samples.mapNotNull { it.ram }), Mark.PieChartOutline),
         )
     BoxWithConstraints {
-        val perRow = if (maxWidth < 520.dp) 2 else 4
+        if (maxWidth < 520.dp) {
+            FleetInstrument(count, online.size, metrics[2].second, metrics[3].second)
+            return@BoxWithConstraints
+        }
+        val perRow = 4
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             metrics.chunked(perRow).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -601,6 +631,100 @@ private fun FleetSummary(count: Int, store: SessionStore) {
 }
 
 @Composable
+private fun FleetInstrument(total: Int, online: Int, cpu: String, ram: String) {
+    Column(
+        Modifier.fillMaxWidth()
+            .glassShell(RoundedCornerShape(30.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Mint.copy(alpha = .085f), Color.Transparent, Iris.copy(alpha = .06f))
+                )
+            )
+            .padding(horizontal = 19.dp, vertical = 15.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
+            val progress =
+                animateFloatAsState(
+                    if (total > 0) online.toFloat() / total else 0f,
+                    tween(220),
+                    label = "Online hosts",
+                )
+            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+                    val stroke =
+                        androidx.compose.ui.graphics.drawscope.Stroke(
+                            3.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    drawCircle(Mint.copy(alpha = .12f), style = stroke)
+                    if (progress.value > 0f)
+                        drawArc(Mint, -90f, 360f * progress.value, false, style = stroke)
+                }
+                Glyph(Mark.Dns, null, Mint, 23.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Total servers", color = Muted, fontSize = 12.sp)
+                Text(
+                    total.toString(),
+                    color = Paper,
+                    fontSize = 31.sp,
+                    lineHeight = 34.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(
+                Modifier.clip(CircleShape)
+                    .background(Mint.copy(alpha = .1f))
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.size(6.dp).background(if (online > 0) Mint else Muted, CircleShape))
+                Text(
+                    "$online online",
+                    color = Mint,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+        HorizontalDivider(color = Rim)
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            listOf(
+                    Triple("Average CPU", cpu, Color(BuildConfig.CPU)),
+                    Triple("Average RAM", ram, Color(BuildConfig.RAM)),
+                )
+                .forEach { (label, value, tint) ->
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            Modifier.width(3.dp)
+                                .height(25.dp)
+                                .background(tint.copy(alpha = .8f), CircleShape)
+                        )
+                        Column {
+                            Text(label, color = Muted, fontSize = 11.sp)
+                            Text(
+                                value,
+                                color = Paper,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+}
+
+@Composable
 private fun HostRail(
     hosts: List<Host>,
     store: SessionStore,
@@ -620,8 +744,8 @@ private fun HostRail(
                     listOf(Color(BuildConfig.RAIL_TOP), Color(BuildConfig.RAIL_BOTTOM))
                 )
             )
-            .border(1.dp, Rim)
-            .padding(14.dp),
+            .glassShell(RoundedCornerShape(28.dp))
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Brand()
@@ -711,41 +835,45 @@ private val sections =
 @Composable
 private fun SectionTabs(page: Page, tool: Tool?, select: (Page, Tool?) -> Unit) {
     val index = sections.indexOfFirst { it.page == page && (page != Page.Tools || it.tool == tool) }
-    val state = rememberLazyListState()
     var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(index) {
-        if (
-            index >= 0 &&
-                state.layoutInfo.visibleItemsInfo.none {
-                    it.index == index &&
-                        it.offset >= 0 &&
-                        it.offset + it.size <= state.layoutInfo.viewportEndOffset
-                }
-        )
-            state.animateScrollToItem(index)
-    }
     Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = .045f))
-            .border(1.dp, Rim, RoundedCornerShape(14.dp)),
+        Modifier.fillMaxWidth().glassShell(RoundedCornerShape(22.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LazyRow(
-            Modifier.weight(1f),
-            state = state,
-            contentPadding = PaddingValues(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        SecondaryScrollableTabRow(
+            selectedTabIndex = index.coerceAtLeast(0),
+            modifier = Modifier.weight(1f).padding(vertical = 3.dp),
+            containerColor = Color.Transparent,
+            edgePadding = 4.dp,
+            divider = {},
+            minTabWidth = 84.dp,
+            indicator = {
+                if (index >= 0)
+                    TabRowDefaults.SecondaryIndicator(
+                        modifier =
+                            Modifier.tabIndicatorOffset(index)
+                                .padding(horizontal = 18.dp)
+                                .clip(CircleShape),
+                        height = 2.dp,
+                        color = Mint,
+                    )
+            },
         ) {
-            itemsIndexed(sections) { i, section ->
+            sections.forEachIndexed { i, section ->
                 val tint by
                     androidx.compose.animation.animateColorAsState(
                         if (i == index) Mint else Muted,
                         label = "Tab color",
                     )
+                val fill by
+                    animateColorAsState(
+                        if (i == index) Mint.copy(alpha = .18f) else Color.Transparent,
+                        tween(155),
+                        label = "Tab background",
+                    )
                 Row(
-                    Modifier.clip(RoundedCornerShape(10.dp))
-                        .background(if (i == index) Mint.copy(alpha = .12f) else Color.Transparent)
+                    Modifier.clip(CircleShape)
+                        .background(fill)
                         .clickable { select(section.page, section.tool) }
                         .padding(horizontal = 11.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -831,7 +959,7 @@ private fun FleetList(
                 }
             items(matches, key = { it.id }) { h ->
                 var actions by remember { mutableStateOf(false) }
-                Glass(Modifier.clickable { select(h) }) {
+                Glass(onClick = { select(h) }) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(11.dp),

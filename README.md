@@ -66,6 +66,6 @@ gradle -p android :app:assembleDebug
 
 ## Releases
 
-Push a version tag such as `v0.6.0` to trigger GitHub Actions. The workflow runs the desktop checks, builds both Windows architectures, verifies the signed Android package and exercises its SSH terminal and SFTP browser on an emulator, and publishes the downloads with SHA-256 checksums. The Android release job reads the PKCS12 keystore from the `NODEX_KEYSTORE_B64` Actions secret and its password from `NODEX_KEY_PASSWORD`. Keep the signing key for future Android updates and increment the Android version code for each release. Manual workflow runs also build the existing macOS and Linux packages.
+Push a version tag such as `v0.6.1` to trigger GitHub Actions. The workflow runs the desktop checks, builds both Windows architectures, verifies the signed Android package and exercises its SSH terminal and SFTP browser on an emulator, and publishes the downloads with SHA-256 checksums. The Android release job reads the PKCS12 keystore from the `NODEX_KEYSTORE_B64` Actions secret and its password from `NODEX_KEY_PASSWORD`. Keep the signing key for future Android updates and increment the Android version code for each release. Manual workflow runs also build the existing macOS and Linux packages.
 
 Nodex is distributed under the [MIT license](LICENSE). Bundled fonts and dependencies retain their respective licenses.

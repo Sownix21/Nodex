@@ -259,7 +259,7 @@ fun Operations(session: Session, tool: Tool, host: Host, onContainer: (String) -
             if (!loading && error.isBlank() && rows.isEmpty())
                 item { Text("No matching entries", color = Muted) }
             items(rows) { row ->
-                Glass(Modifier.clickable { selected = row }) {
+                Glass(onClick = { selected = row }) {
                     Text(row.title, fontWeight = FontWeight.SemiBold, color = Paper)
                     Mono(row.detail)
                 }

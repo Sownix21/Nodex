@@ -1,7 +1,11 @@
 package io.github.sownix21.nodex
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,30 +30,48 @@ val Muted = Color(0xffa2b8be)
 val Iris = Color(0xffabaaf4)
 val Paper = Color(0xffedf5f4)
 val Rim = Color.White.copy(alpha = .12f)
-val SurfaceShape = RoundedCornerShape(20.dp)
+val SurfaceShape = RoundedCornerShape(26.dp)
+private val glassFill =
+    Brush.linearGradient(listOf(Color(0x263e787a), Color(0x0fc7dee3), Color(0x146f729e)))
+private val glassEdge =
+    Brush.linearGradient(
+        listOf(Color(0x55cee8e3), Color(0x147ab0ae), Color(0x0dffffff), Color(0x37878caf))
+    )
+
+fun Modifier.glassShell(shape: Shape = SurfaceShape): Modifier =
+    clip(shape).background(glassFill).border(1.dp, glassEdge, shape)
 
 @Composable
-fun Glass(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(SurfaceShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Color(0xffa1d5d1).copy(alpha = .105f),
-                        Color(0xff687e9b).copy(alpha = .045f),
-                    )
+fun Glass(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val panel =
+        if (onClick == null) modifier.glassShell()
+        else {
+            val touch = remember { MutableInteractionSource() }
+            val pressed by touch.collectIsPressedAsState()
+            val scale =
+                animateFloatAsState(
+                    if (pressed) .985f else 1f,
+                    tween(if (pressed) 80 else 130),
+                    label = "Card press",
                 )
-            )
-            .border(
-                1.dp,
-                Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = .19f), Rim.copy(alpha = .065f), Rim)
-                ),
-                SurfaceShape,
-            )
-            .padding(16.dp),
+            modifier
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
+                .glassShell()
+                .clickable(
+                    interactionSource = touch,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                )
+        }
+    Column(
+        panel.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
         content = content,
     )
@@ -57,22 +79,27 @@ fun Glass(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 
 @Composable
 fun Ambient() {
-    Canvas(Modifier.fillMaxSize().background(Ink)) {
-        drawRect(
-            Brush.radialGradient(
-                listOf(Color(BuildConfig.TEAL_GLOW), Color.Transparent),
-                Offset(size.width * .12f, -size.height * .13f),
-                size.maxDimension * .83f,
-            )
-        )
-        drawRect(
-            Brush.radialGradient(
-                listOf(Color(BuildConfig.IRIS_GLOW), Color.Transparent),
-                Offset(size.width * 1.1f, size.height * .91f),
-                size.maxDimension * .72f,
-            )
-        )
-    }
+    Spacer(
+        Modifier.fillMaxSize().drawWithCache {
+            val teal =
+                Brush.radialGradient(
+                    listOf(Color(BuildConfig.TEAL_GLOW), Color.Transparent),
+                    Offset(size.width * .14f, -size.height * .06f),
+                    size.maxDimension * .69f,
+                )
+            val iris =
+                Brush.radialGradient(
+                    listOf(Color(BuildConfig.IRIS_GLOW), Color.Transparent),
+                    Offset(size.width * 1.05f, size.height * .68f),
+                    size.maxDimension * .61f,
+                )
+            onDrawBehind {
+                drawRect(Ink)
+                drawRect(teal)
+                drawRect(iris)
+            }
+        }
+    )
 }
 
 @Composable
@@ -168,17 +195,20 @@ fun ResourceMeter(label: String, value: Float?, tint: Color, modifier: Modifier)
             Text(label, Modifier.weight(1f), color = Muted, fontSize = 11.sp)
             Mono(pct(value))
         }
-        Box(
-            Modifier.height(4.dp)
-                .fillMaxWidth()
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = .07f))
-        ) {
+        val fraction =
+            animateFloatAsState(
+                ((value ?: 0f) / 100f).coerceIn(0f, 1f),
+                tween(190),
+                label = "Resource level",
+            )
+        Canvas(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)) {
+            drawRect(Color.White.copy(alpha = .07f))
             if (value != null)
-                Box(
-                    Modifier.fillMaxWidth((value / 100f).coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(tint, CircleShape)
+                drawRoundRect(
+                    tint,
+                    size =
+                        androidx.compose.ui.geometry.Size(size.width * fraction.value, size.height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
                 )
         }
     }
