@@ -11,19 +11,56 @@ PACKAGE = "io.github.sownix21.nodex"
 
 
 def adb(*args):
-    return subprocess.check_output(["adb", *args], text=True, timeout=25)
+    return subprocess.check_output(["adb", *args], text=True, timeout=120 if args[0] == "install" else 30)
 
 
 def shell(*args):
     return adb("shell", shlex.join(args))
 
 
+def hierarchy():
+    raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    start = raw.find("<?xml")
+    end = raw.find("</hierarchy>")
+    if start < 0 or end < 0:
+        raise ET.ParseError("Android has not produced a view hierarchy yet")
+    return ET.fromstring(raw[start:end + len("</hierarchy>")])
+
+
+def open_workspace():
+    shell("wm", "dismiss-keyguard")
+    activity = PACKAGE + "/.MainActivity"
+    shell("am", "start", "-W", "-n", activity)
+    deadline = time.monotonic() + 90
+    recovered = False
+    while time.monotonic() < deadline:
+        try:
+            root = hierarchy()
+        except (ET.ParseError, subprocess.SubprocessError):
+            time.sleep(1)
+            continue
+        nodes = list(root.iter("node"))
+        if any(n.get("package") == PACKAGE and n.get("text") == "Add host" for n in nodes):
+            return
+        # Only recover the launcher's system dialog. A Nodex crash must fail the test.
+        launcher_anr = any(n.get("package") == "android" and
+                           n.get("text", "").replace("’", "'") == "Pixel Launcher isn't responding"
+                           for n in nodes)
+        close = next((n for n in nodes if n.get("resource-id") == "android:id/aerr_close"), None)
+        if launcher_anr and close is not None and not recovered:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", close.get("bounds")))
+            shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+            shell("am", "start", "-W", "-n", activity)
+            recovered = True
+        time.sleep(1)
+    raise AssertionError("Nodex did not reach the fleet screen during emulator startup")
+
+
 def find(label=None, resource=None, class_name=None, enabled=None, contains=None, timeout=35):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            adb("shell", "uiautomator dump /sdcard/window.xml >/dev/null")
-            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
+            root = hierarchy()
             for node in root.iter("node"):
                 a = node.attrib
                 if enabled is not None and a.get("enabled") != str(enabled).lower():
@@ -105,11 +142,8 @@ def proof(name):
 
 def main():
     adb("install", "-r", "dist/Nodex-android.apk")
-    shell("wm","size","1080x2340")
-    shell("wm","density","360")
     shell("settings","put","secure","show_ime_with_hard_keyboard","1")
-    shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
-    find(label="Add host")
+    open_workspace()
     capture("fleet")
     tap(label="Add host")
     find(resource="display_name")
@@ -125,7 +159,7 @@ def main():
     tap(label="Save host")
     tap(label="Release QA")
     find(label="Verify host key")
-    ui = adb("exec-out", "cat", "/sdcard/window.xml")
+    ui = ET.tostring(hierarchy(), encoding="unicode")
     assert any(key in ui for key in os.environ["SMOKE_FINGERPRINTS"].split()), "Unexpected SSH host fingerprint"
     tap(label="Verified · connect")
     find(label="Online")
