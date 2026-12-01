@@ -167,8 +167,13 @@ internal fun FilesPane(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 IconButton(
-                    enabled = !working && !listing.loading && absolute.ifBlank { path } !in listOf("/", "."),
-                    onClick = { navigate(absolute.ifBlank { path }.substringBeforeLast('/').ifEmpty { "/" }) },
+                    enabled =
+                        !working &&
+                            !listing.loading &&
+                            absolute.ifBlank { path } !in listOf("/", "."),
+                    onClick = {
+                        navigate(absolute.ifBlank { path }.substringBeforeLast('/').ifEmpty { "/" })
+                    },
                 ) {
                     Glyph(Mark.DriveFolderUpload, "Parent directory")
                 }

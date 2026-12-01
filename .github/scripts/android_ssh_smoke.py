@@ -196,7 +196,14 @@ def main():
     hide_keyboard()
     section("Files")
     find(label="readme.txt")
-    section("Terminal")
+    # Files and Terminal are neighboring pages. Exercise the same horizontal swipe
+    # a phone user makes, then verify the existing shell's working directory.
+    root = next(hierarchy().iter("node"))
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", root.get("bounds")))
+    w = x2 - x1
+    y = str(y1 + (y2-y1) * 2 // 3)
+    shell("input", "swipe", str(x1 + w * 4 // 5), y, str(x1 + w // 5), y, "270")
+    find(label="SSH terminal", contains="Linux")
     terminal_command("touch retained")
     proof("retained")
     hide_keyboard()

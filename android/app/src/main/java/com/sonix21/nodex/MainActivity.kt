@@ -12,6 +12,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -318,81 +320,88 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                                 remember(directory) {
                                     PanelSnapshot<Pair<String, List<RemoteEntry>>>()
                                 }
-                            SectionTabs(tab, tool) { page, section ->
-                                tab = page
-                                tool = section
+                            val pager =
+                                rememberPagerState(
+                                    initialPage =
+                                        sections.indexOf(Section(tab, tool)).coerceAtLeast(0)
+                                ) {
+                                    sections.size
+                                }
+                            fun show(section: Section) {
+                                val index = sections.indexOf(section)
+                                panelScope.launch {
+                                    if (kotlin.math.abs(pager.currentPage - index) > 1)
+                                        pager.scrollToPage(index)
+                                    else
+                                        pager.animateScrollToPage(index, animationSpec = tween(185))
+                                }
+                            }
+                            LaunchedEffect(pager.settledPage) {
+                                val section = sections[pager.settledPage]
+                                tab = section.page
+                                tool = section.tool
+                            }
+                            val current = sections[pager.currentPage]
+                            BackHandler(pager.currentPage != 0 && !drawer) {
+                                show(Section(Page.Overview))
+                            }
+                            SectionTabs(current.page, current.tool) { page, section ->
+                                show(Section(page, section))
                             }
                             var terminalOpened by remember { mutableStateOf(false) }
-                            SideEffect { if (tab == Page.Terminal) terminalOpened = true }
+                            val terminalVisible = current.page == Page.Terminal
+                            SideEffect { if (terminalVisible) terminalOpened = true }
                             Box(Modifier.weight(1f).fillMaxWidth()) {
-                                if (terminalOpened || tab == Page.Terminal)
-                                    Box(
-                                        if (tab == Page.Terminal) Modifier.fillMaxSize()
-                                        else Modifier.size(0.dp).clipToBounds()
-                                    ) {
-                                        TerminalPane(
+                                val terminal =
+                                    if (terminalOpened || terminalVisible)
+                                        rememberTerminalPane(
                                             session,
-                                            tab == Page.Terminal,
+                                            terminalVisible,
                                             container,
                                             store.tmux,
                                         )
+                                    else null
+                                HorizontalPager(
+                                    state = pager,
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalAlignment = Alignment.Top,
+                                ) { index ->
+                                    val (page, task) = sections[index]
+                                    when (page) {
+                                        Page.Overview ->
+                                            Overview(
+                                                link,
+                                                { show(Section(Page.Terminal)) },
+                                                { show(Section(Page.Files)) },
+                                            )
+                                        Page.Files ->
+                                            FilesPane(
+                                                session,
+                                                directory,
+                                                { directory = it },
+                                                files,
+                                                panelScope,
+                                            )
+                                        Page.Tools ->
+                                            if (task != null)
+                                                Column {
+                                                    if (task == Tool.Commands)
+                                                        CommandPane(session, vault)
+                                                    else
+                                                        Operations(
+                                                            session,
+                                                            task,
+                                                            host,
+                                                            reports,
+                                                            panelScope,
+                                                        ) { id ->
+                                                            container = id
+                                                            show(Section(Page.Terminal))
+                                                        }
+                                                }
+                                        Page.Terminal -> terminal?.invoke()
                                     }
-                                if (tab != Page.Terminal)
-                                    AnimatedContent(
-                                        targetState = tab to tool,
-                                        transitionSpec = {
-                                            val forward =
-                                                sections.indexOf(
-                                                    Section(targetState.first, targetState.second)
-                                                ) >=
-                                                    sections.indexOf(
-                                                        Section(
-                                                            initialState.first,
-                                                            initialState.second,
-                                                        )
-                                                    )
-                                            (fadeIn(tween(160)) +
-                                                slideInHorizontally(tween(180)) {
-                                                    if (forward) it / 18 else -it / 18
-                                                }) togetherWith fadeOut(tween(85))
-                                        },
-                                        label = "workspace pane",
-                                    ) { (page, task) ->
-                                        when (page) {
-                                            Page.Overview ->
-                                                Overview(
-                                                    link,
-                                                    { tab = Page.Terminal },
-                                                    { tab = Page.Files },
-                                                )
-                                            Page.Files ->
-                                                FilesPane(
-                                                    session,
-                                                    directory,
-                                                    { directory = it },
-                                                    files,
-                                                    panelScope,
-                                                )
-                                            Page.Tools ->
-                                                if (task != null)
-                                                    Column {
-                                                        if (task == Tool.Commands)
-                                                            CommandPane(session, vault)
-                                                        else
-                                                            Operations(
-                                                                session,
-                                                                task,
-                                                                host,
-                                                                reports,
-                                                                panelScope,
-                                                            ) { id ->
-                                                                container = id
-                                                                tab = Page.Terminal
-                                                            }
-                                                    }
-                                            else -> Unit
-                                        }
-                                    }
+                                }
                             }
                         }
                     }

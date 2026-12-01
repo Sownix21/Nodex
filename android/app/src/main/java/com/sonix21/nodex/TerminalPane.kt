@@ -30,10 +30,16 @@ private class ShellInput(
     val failure: (String) -> Unit,
     val display: (JSONObject) -> Unit,
 ) {
+    var latestFrame: JSONObject? = null
+        private set
+
     @JavascriptInterface
     fun frame(json: String) {
         val screen = JSONObject(json)
-        main.post { display(screen) }
+        main.post {
+            latestFrame = screen
+            display(screen)
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -78,15 +84,15 @@ private class ShellInput(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun TerminalPane(
+internal fun rememberTerminalPane(
     session: Session,
     visible: Boolean,
     container: String = "",
     resume: Boolean = false,
-) {
+): @Composable () -> Unit {
     val context = LocalContext.current
     var generation by remember { mutableIntStateOf(0) }
-    key(session, generation, container, resume) {
+    return key(session, generation, container, resume) {
         var ready by remember { mutableStateOf(false) }
         var problem by remember { mutableStateOf("") }
         var attached by remember { mutableStateOf(false) }
@@ -238,73 +244,90 @@ fun TerminalPane(
                 withContext(NonCancellable + Dispatchers.IO) { ch?.disconnect() }
             }
         }
-        Column(Modifier.fillMaxSize().glassShell(RoundedCornerShape(24.dp)).padding(1.dp)) {
-            if (problem.isNotBlank()) {
-                Text(problem, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { generation++ }) { Text("Reopen terminal") }
-            } else if (!attached) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(if (ready) "Opening remote shell…" else "Starting terminal…", color = Muted)
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                AndroidView(modifier = Modifier.size(1.dp), factory = { web })
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        TerminalGrid(
-                                ctx,
-                                { bridge.keys.trySend(it) },
-                                { c, r ->
-                                    if (ready) web.evaluateJavascript("fitShell($c,$r)", null)
-                                },
-                                { delta -> web.evaluateJavascript("scrollShell($delta)", null) },
-                            )
-                            .also { screenView = it }
-                    },
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                TextButton(
-                    enabled = attached && problem.isBlank(),
-                    onClick = {
-                        val clip =
-                            context
-                                .getSystemService(android.content.ClipboardManager::class.java)
-                                .primaryClip
-                        if (clip != null && clip.itemCount > 0)
-                            screenView?.paste(clip.getItemAt(0).text?.toString().orEmpty())
-                    },
-                ) {
-                    Text("Paste", color = Mint)
-                }
-                listOf(
-                        "Esc" to "\u001b",
-                        "Tab" to "\t",
-                        "Ctrl C" to "\u0003",
-                        "Ctrl D" to "\u0004",
-                        "↑" to "\u001b[A",
-                        "↓" to "\u001b[B",
-                        "←" to "\u001b[D",
-                        "→" to "\u001b[C",
-                    )
-                    .forEach { (label, value) ->
+        AndroidView(modifier = Modifier.size(1.dp), factory = { web })
+        val pane: @Composable () -> Unit = {
+            key(bridge) {
+                Column(Modifier.fillMaxSize().glassShell(RoundedCornerShape(24.dp)).padding(1.dp)) {
+                    if (problem.isNotBlank()) {
+                        Text(problem, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { generation++ }) { Text("Reopen terminal") }
+                    } else if (!attached) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            if (ready) "Opening remote shell…" else "Starting terminal…",
+                            color = Muted,
+                        )
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                TerminalGrid(
+                                        ctx,
+                                        { bridge.keys.trySend(it) },
+                                        { c, r ->
+                                            if (ready)
+                                                web.evaluateJavascript("fitShell($c,$r)", null)
+                                        },
+                                        { delta ->
+                                            web.evaluateJavascript("scrollShell($delta)", null)
+                                        },
+                                    )
+                                    .also { grid ->
+                                        screenView = grid
+                                        bridge.latestFrame?.let(grid::display)
+                                    }
+                            },
+                            onRelease = { if (screenView === it) screenView = null },
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
                         TextButton(
                             enabled = attached && problem.isBlank(),
                             onClick = {
-                                if (value.startsWith("\u001b[") && value.length == 3)
-                                    screenView?.arrow(value.last())
-                                else bridge.keys.trySend(value)
+                                val clip =
+                                    context
+                                        .getSystemService(
+                                            android.content.ClipboardManager::class.java
+                                        )
+                                        .primaryClip
+                                if (clip != null && clip.itemCount > 0)
+                                    screenView?.paste(clip.getItemAt(0).text?.toString().orEmpty())
                             },
                         ) {
-                            Text(label, color = Mint)
+                            Text("Paste", color = Mint)
                         }
+                        listOf(
+                                "Esc" to "\u001b",
+                                "Tab" to "\t",
+                                "Ctrl C" to "\u0003",
+                                "Ctrl D" to "\u0004",
+                                "↑" to "\u001b[A",
+                                "↓" to "\u001b[B",
+                                "←" to "\u001b[D",
+                                "→" to "\u001b[C",
+                            )
+                            .forEach { (label, value) ->
+                                TextButton(
+                                    enabled = attached && problem.isBlank(),
+                                    onClick = {
+                                        if (value.startsWith("\u001b[") && value.length == 3)
+                                            screenView?.arrow(value.last())
+                                        else bridge.keys.trySend(value)
+                                    },
+                                ) {
+                                    Text(label, color = Mint)
+                                }
+                            }
                     }
+                }
             }
         }
+        pane
     }
 }
