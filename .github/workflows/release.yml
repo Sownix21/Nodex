@@ -381,7 +381,12 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y openssh-server sshpass
           password=$(openssl rand -hex 20)
           echo "::add-mask::$password"
-          sudo useradd -m -s /bin/bash nodexqa
+          # A release runner can populate /etc/skel with toolchain directories.
+          # Use a known home so the SFTP test file is visible at every screen size.
+          mkdir "$RUNNER_TEMP/nodex-skel"
+          printf '%s\n' 'PS1="\u@\h:\w\$ "' > "$RUNNER_TEMP/nodex-skel/.bashrc"
+          printf '%s\n' '. ~/.bashrc' > "$RUNNER_TEMP/nodex-skel/.bash_profile"
+          sudo useradd -m -k "$RUNNER_TEMP/nodex-skel" -s /bin/bash nodexqa
           echo "nodexqa:$password" | sudo chpasswd
           sudo -u nodexqa touch /home/nodexqa/readme.txt
           proof=$(mktemp -d)

@@ -114,16 +114,17 @@ def capture(name):
 def edit(field, value, replace=False):
     tap(resource=field)
     def current():
-        for node in hierarchy().iter("node"):
-            if node.get("resource-id") == field and node.get("focused") == "true":
-                return node.get("text", "")
+        for _ in range(5):
+            try:
+                for node in hierarchy().iter("node"):
+                    if node.get("resource-id") == field and node.get("focused") == "true":
+                        return node.get("text", "")
+            except (ET.ParseError, subprocess.SubprocessError):
+                pass
+            time.sleep(.25)
         return None
 
-    existing = None
-    for _ in range(5):
-        existing = current()
-        if existing is not None:
-            break
+    existing = current()
     assert existing is not None, f"{field} did not receive focus"
     if replace and existing:
         shell("input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * len(existing)))
