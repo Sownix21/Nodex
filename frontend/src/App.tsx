@@ -1630,6 +1630,7 @@ export default function App() {
               {/* TAB 1: OVERVIEW */}
               {activeTab === 'history' && selectedServer && (
                 <Suspense fallback={null}><HistoryPanel
+                  key={selectedServer.id}
                   serverId={selectedServer.id}
                   serverName={selectedServer.name}
                   language={settings.language}
@@ -1641,6 +1642,7 @@ export default function App() {
 
               {activeTab === 'security' && selectedServer && (
                 <Suspense fallback={null}><SecurityCronPanel
+                  key={selectedServer.id}
                   serverId={selectedServer.id}
                   language={settings.language}
                   onToast={(type, message) => pushToast(type, message)}
@@ -2394,6 +2396,7 @@ export default function App() {
               {isPro && selectedServer && (activeTab === 'files' || sftpMounted) && (
                 <div className={activeTab === 'files' ? 'block' : 'hidden'}>
                   <SftpManager
+                    key={selectedServer.id}
                     serverId={selectedServer.id}
                     serverName={selectedServer.name}
                     language={settings.language}

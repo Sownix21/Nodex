@@ -229,7 +229,7 @@ jobs:
           tar -czf "dist/Nodex-linux-${{ matrix.arch }}-portable.tar.gz" -C build/bin "$BIN_NAME"
 
           VER="${GITHUB_REF_NAME#v}"
-          if ! [[ "$VER" =~ ^[0-9] ]]; then VER="0.3.0"; fi
+          if ! [[ "$VER" =~ ^[0-9] ]]; then VER=$(node -p "require('./wails.json').info.productVersion"); fi
 
           cat <<'EOF' > pkg_stage/nodex.desktop
           [Desktop Entry]

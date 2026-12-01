@@ -4,6 +4,7 @@ import android.util.Base64
 import java.security.SecureRandom
 import java.time.Instant
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
@@ -15,6 +16,11 @@ import org.json.JSONObject
 object Inventory {
     private val magic = "ZDVAULT".toByteArray() + byteArrayOf(1)
 
+    // Public format identifiers shared with upstream .zdvault exports.
+    private val v2Magic = byteArrayOf(0x89.toByte()) + "ZDVLT".toByteArray() + byteArrayOf(0, 2)
+    private const val V2_DOMAIN = "ZentraDeck::Exclusive::Vault::v2::c94f8a1e7b3d2056::OfflineOnly"
+    private const val V2_AAD = "ZentraDeck::Vault::v2::AuthenticatedContainer"
+
     private fun cipher(pass: String, header: ByteArray, nonce: ByteArray, mode: Int): Cipher {
         require(pass.toByteArray().size >= 8) { "Use a passphrase of at least eight bytes" }
         val params =
@@ -24,15 +30,24 @@ object Inventory {
                 .withMemoryAsKB(32768)
                 .withParallelism(4)
                 .build()
+        val binaryVault = header[7] == 2.toByte()
+        val secret = if (binaryVault) {
+            Mac.getInstance("HmacSHA256").apply {
+                init(SecretKeySpec(V2_DOMAIN.toByteArray(), "HmacSHA256"))
+                update("zentradeck-vault-v2:".toByteArray())
+            }.doFinal(pass.toByteArray())
+        } else pass.toByteArray()
         val key = ByteArray(32)
         try {
-            Argon2BytesGenerator().apply { init(params) }.generateBytes(pass.toByteArray(), key)
+            Argon2BytesGenerator().apply { init(params) }.generateBytes(secret, key)
             return Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
                 updateAAD(header)
+                if (binaryVault) updateAAD(V2_AAD.toByteArray())
             }
         } finally {
             key.fill(0)
+            secret.fill(0)
         }
     }
 
@@ -83,15 +98,17 @@ object Inventory {
     }
 
     fun import(bytes: ByteArray, password: String): List<Host> {
-        val raw = Base64.decode(bytes, Base64.DEFAULT)
-        require(raw.size >= 52 && raw.copyOfRange(0, 8).contentEquals(magic)) {
+        val binaryVault = bytes.firstOrNull() == v2Magic[0]
+        val raw = if (binaryVault) bytes else Base64.decode(bytes, Base64.DEFAULT)
+        val expectedMagic = if (binaryVault) v2Magic else magic
+        require(raw.size >= 52 && raw.copyOfRange(0, 8).contentEquals(expectedMagic)) {
             "Unsupported Nodex inventory"
         }
         val plain =
             cipher(password, raw.copyOfRange(0, 24), raw.copyOfRange(24, 36), Cipher.DECRYPT_MODE)
                 .doFinal(raw, 36, raw.size - 36)
         val payload = JSONObject(plain.toString(Charsets.UTF_8))
-        require(payload.getInt("version") == 1)
+        require(payload.getInt("version") in 1..2) { "Unsupported inventory payload version" }
         val rows = payload.getJSONArray("servers")
         return (0 until rows.length()).mapNotNull { i ->
             rows.getJSONObject(i).run {

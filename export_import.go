@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	crand "crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -47,6 +50,14 @@ const (
 	kdfMemLimit = 96 << 20
 )
 
+// These public format identifiers must match the upstream .zdvault writer byte for byte.
+const (
+	vaultV2Magic          = "\x89ZDVLT\x00"
+	vaultV2Domain         = "ZentraDeck::Exclusive::Vault::v2::c94f8a1e7b3d2056::OfflineOnly"
+	vaultV2PasswordPrefix = "zentradeck-vault-v2:"
+	vaultV2AAD            = "ZentraDeck::Vault::v2::AuthenticatedContainer"
+)
+
 // exportPayload is the JSON document encrypted inside a .zdsv file.
 type exportPayload struct {
 	Version    int            `json:"version"`
@@ -62,10 +73,10 @@ type ImportSummary struct {
 	Cancelled bool `json:"cancelled"`
 }
 
-func deriveExportKey(password string, salt []byte) []byte {
+func deriveExportKey(secret, salt []byte) []byte {
 	prev := debug.SetMemoryLimit(kdfMemLimit)
 	defer debug.SetMemoryLimit(prev)
-	return argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, 32)
+	return argon2.IDKey(secret, salt, argonTime, argonMemory, argonThreads, 32)
 }
 
 func sealExport(plaintext, key, aad []byte) ([]byte, error) {
@@ -110,7 +121,7 @@ func buildExportBlob(payload []byte, password string) ([]byte, error) {
 	header = append(header, byte(exportVersion))
 	header = append(header, salt...)
 
-	key := deriveExportKey(password, salt)
+	key := deriveExportKey([]byte(password), salt)
 	ct, err := sealExport(payload, key, header)
 	if err != nil {
 		return nil, err
@@ -125,28 +136,39 @@ func buildExportBlob(payload []byte, password string) ([]byte, error) {
 
 // parseExportBlob validates the header and decrypts the file content.
 func parseExportBlob(fileData []byte, password string) ([]byte, error) {
-	raw := make([]byte, base64.StdEncoding.DecodedLen(len(fileData)))
-	n, err := base64.StdEncoding.Decode(raw, []byte(strings.TrimSpace(string(fileData))))
-	if err != nil {
-		return nil, errors.New("not a Nodex inventory file")
+	raw := fileData
+	magic, version := exportMagic, byte(exportVersion)
+	binaryVault := bytes.HasPrefix(fileData, []byte(vaultV2Magic))
+	if binaryVault {
+		magic, version = vaultV2Magic, 2
+	} else {
+		encoded := bytes.TrimSpace(fileData)
+		raw = make([]byte, base64.StdEncoding.DecodedLen(len(encoded)))
+		n, err := base64.StdEncoding.Decode(raw, encoded)
+		if err != nil {
+			return nil, errors.New("not a Nodex inventory file")
+		}
+		raw = raw[:n]
 	}
-	raw = raw[:n]
-
-	headerLen := len(exportMagic) + 1 + exportSaltLen
-	if len(raw) < headerLen {
-		return nil, errors.New("not a Nodex inventory file")
+	headerLen := len(magic) + 1 + exportSaltLen
+	if len(raw) < headerLen+12+16 || !bytes.HasPrefix(raw, []byte(magic)) {
+		return nil, errors.New("invalid or truncated inventory")
 	}
-	if string(raw[:len(exportMagic)]) != exportMagic {
-		return nil, errors.New("not a Nodex inventory file")
-	}
-	if raw[len(exportMagic)] != exportVersion {
-		return nil, fmt.Errorf("unsupported inventory format version %d", raw[len(exportMagic)])
+	if raw[len(magic)] != version {
+		return nil, fmt.Errorf("unsupported inventory format version %d", raw[len(magic)])
 	}
 	header := raw[:headerLen]
-	salt := raw[len(exportMagic)+1 : headerLen]
-
-	key := deriveExportKey(password, salt)
-	plain, err := openExport(raw[headerLen:], key, header)
+	aad := header
+	secret := []byte(password)
+	if binaryVault {
+		mac := hmac.New(sha256.New, []byte(vaultV2Domain))
+		mac.Write([]byte(vaultV2PasswordPrefix))
+		mac.Write(secret)
+		secret = mac.Sum(nil)
+		aad = append(bytes.Clone(header), vaultV2AAD...)
+	}
+	key := deriveExportKey(secret, header[len(magic)+1:])
+	plain, err := openExport(raw[headerLen:], key, aad)
 	if err != nil {
 		return nil, errors.New("wrong password or corrupted file")
 	}
@@ -224,7 +246,7 @@ func (a *App) ImportServersEncrypted(password string) (ImportSummary, error) {
 	openPath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title: "Import Encrypted Server Inventory",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Nodex Encrypted Inventory (*" + exportFileExt + ")", Pattern: "*" + exportFileExt},
+			{DisplayName: "Encrypted inventory (*.zdsv, *.zdvault)", Pattern: "*.zdsv;*.zdvault"},
 		},
 	})
 	if err != nil {
@@ -250,8 +272,8 @@ func (a *App) ImportServersEncrypted(password string) (ImportSummary, error) {
 	if err := json.Unmarshal(plain, &payload); err != nil {
 		return summary, errors.New("wrong password or corrupted file")
 	}
-	if payload.Version > exportVersion {
-		return summary, fmt.Errorf("file was created by a newer Nodex version (format v%d)", payload.Version)
+	if payload.Version < 1 || payload.Version > 2 {
+		return summary, fmt.Errorf("unsupported inventory payload version %d", payload.Version)
 	}
 
 	a.mu.Lock()

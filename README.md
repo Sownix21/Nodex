@@ -9,6 +9,8 @@ Nodex is a local SSH workspace for Windows and Android. Save a host, open an int
 | Windows | Setup EXE or portable ZIP for x64 and ARM64 | Fleet dashboard, PTY, SFTP editing and backups, processes, services, Docker, alerts, sysstat history, encrypted inventory import/export |
 | Android 8.0+ | Signed universal APK | Kotlin and Jetpack Compose fleet dashboard, PTY with touch keys, SFTP transfers and editing, live charts, processes, services, Docker, schedules, security, commands and encrypted inventory exchange |
 
+Windows and Android can import encrypted `.zdvault` v2 and `.zdsv` v1 inventories. Both export `.zdsv` for compatibility with earlier Nodex versions.
+
 Both clients support password and private-key authentication. Both clients support SSH config imports and SOCKS5 connections. Monitoring reads Linux counters over SSH. Terminal access can work on hosts without Linux metrics. Android pauses metrics polling in the background. Switching server tabs keeps the current shell open. Enable the foreground session notification to keep connections available when leaving the app, or enable tmux for a shell that can survive reconnection.
 
 ## First connection

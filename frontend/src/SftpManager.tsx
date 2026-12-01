@@ -189,14 +189,42 @@ export default function SftpManager({ serverId, serverName, language, autoBackup
   const [replaceQuery, setReplaceQuery] = useState<string>('');
   const [activeMatchIdx, setActiveMatchIdx] = useState<number>(0);
 
+  const initEditorSession = useCallback((filePath: string, content: string) => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setEditorFile({ path: filePath, content, original: content });
+    setUndoState({ stack: [content], idx: 0 });
+    setConfirmCloseOpen(false);
+    setFindOpen(false);
+    setFindQuery('');
+    setReplaceQuery('');
+    setActiveMatchIdx(0);
+    setCursorPos({ ln: 1, col: 1 });
+    setWordWrap(shouldWrapByDefault(filePath));
+    // Auto-detect RTL if Persian/Arabic characters exist in first 400 chars
+    const sample = content.slice(0, 400);
+    setEditorDir(/[\u0600-\u06FF]/.test(sample) ? 'rtl' : 'ltr');
+  }, []);
+
+  // Directory navigation and opening a file share one selection.
+  const navigationSeq = useRef(0);
+
+  const readEditorFile = useCallback(async (filePath: string, seq: number) => {
+    const file = await SFTPReadFile(serverId, filePath);
+    if (seq !== navigationSeq.current) return;
+    if (file?.success) initEditorSession(file.path, file.content);
+    else setErrorMsg(file?.error || 'Cannot open file');
+  }, [serverId, initEditorSession]);
+
   const loadDir = useCallback(
     async (targetPath: string) => {
       if (!serverId) return;
+      const seq = ++navigationSeq.current;
       setLoading(true);
       setErrorMsg('');
       setConfirmDeletePath(null);
       try {
         const res = await SFTPListDir(serverId, targetPath);
+        if (seq !== navigationSeq.current) return;
         if (res && res.success) {
           const nextPath = res.path || '/';
           const nextParent = res.parent || '/';
@@ -214,23 +242,20 @@ export default function SftpManager({ serverId, serverName, language, autoBackup
             showHidden: prev?.showHidden ?? true,
           });
         } else if (res?.error === 'NOT_A_DIRECTORY') {
-          SFTPReadFile(serverId, targetPath).then((fres) => {
-            if (fres && fres.success) {
-              initEditorSession(fres.path, fres.content);
-            } else {
-              onToast('error', fres?.error || 'Cannot open file');
-            }
-          });
+          await readEditorFile(targetPath, seq);
         } else {
           setErrorMsg(res?.error || 'Failed to load directory');
         }
       } catch (err) {
+        if (seq !== navigationSeq.current) return;
         setErrorMsg(String(err));
       } finally {
-        setLoading(false);
+        if (seq === navigationSeq.current) {
+          setLoading(false);
+        }
       }
     },
-    [serverId]
+    [serverId, readEditorFile]
   );
 
   // Instant per-server restore from lightweight cache (0ms switch, 1 DOM instance)
@@ -260,6 +285,7 @@ export default function SftpManager({ serverId, serverName, language, autoBackup
       setShowHidden(true);
       loadDir('~');
     }
+    return () => { navigationSeq.current++; };
   }, [serverId, loadDir]);
 
   useEffect(() => {
@@ -291,22 +317,6 @@ export default function SftpManager({ serverId, serverName, language, autoBackup
     }
     return list;
   }, [currentPath]);
-
-  const initEditorSession = useCallback((filePath: string, content: string) => {
-    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    setEditorFile({ path: filePath, content, original: content });
-    setUndoState({ stack: [content], idx: 0 });
-    setConfirmCloseOpen(false);
-    setFindOpen(false);
-    setFindQuery('');
-    setReplaceQuery('');
-    setActiveMatchIdx(0);
-    setCursorPos({ ln: 1, col: 1 });
-    setWordWrap(shouldWrapByDefault(filePath));
-    // Auto-detect RTL if Persian/Arabic characters exist in first 400 chars
-    const sample = content.slice(0, 400);
-    setEditorDir(/[\u0600-\u06FF]/.test(sample) ? 'rtl' : 'ltr');
-  }, []);
 
   const commitSnapshotNow = useCallback((nextContent: string) => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
@@ -364,18 +374,15 @@ export default function SftpManager({ serverId, serverName, language, autoBackup
   }, [canRedo, undoState]);
 
   const handleOpenEditor = async (filePath: string) => {
-    setBusy(true);
+    const seq = ++navigationSeq.current;
+    setErrorMsg('');
+    setLoading(true);
     try {
-      const res = await SFTPReadFile(serverId, filePath);
-      if (res && res.success) {
-        initEditorSession(res.path, res.content);
-      } else {
-        onToast('error', res?.error || 'Cannot open file');
-      }
+      await readEditorFile(filePath, seq);
     } catch (err) {
-      onToast('error', String(err));
+      if (seq === navigationSeq.current) setErrorMsg(String(err));
     } finally {
-      setBusy(false);
+      if (seq === navigationSeq.current) setLoading(false);
     }
   };
 
