@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 import android.content.Intent
 import androidx.compose.foundation.*
@@ -134,28 +134,39 @@ fun Output(text: String) {
     }
 }
 
+internal data class ToolReport(val text: String, val crontab: String?)
+
 @Composable
-fun Operations(session: Session, tool: Tool, host: Host, onContainer: (String) -> Unit) {
+internal fun Operations(
+    session: Session,
+    tool: Tool,
+    host: Host,
+    reports: MutableMap<Pair<Tool, Int>, PanelSnapshot<ToolReport>>,
+    panelScope: CoroutineScope,
+    onContainer: (String) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
-    var raw by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
+    var acting by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Record?>(null) }
     var pending by remember { mutableStateOf<Action?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
     var days by remember { mutableIntStateOf(1) }
     var cron by remember { mutableStateOf<String?>(null) }
-    var baseCron by remember { mutableStateOf("") }
-    var cronReady by remember { mutableStateOf(false) }
+    val report = remember(tool, days) { reports.getOrPut(tool to days) { PanelSnapshot() } }
+    val raw = report.value?.text.orEmpty()
+    val baseCron = report.value?.crontab.orEmpty()
+    val cronReady = report.value?.crontab != null && report.error.isBlank()
+    val loading = acting || report.loading
     val readCron =
         """v=$(LC_ALL=C crontab -l 2>&1); r=$?; if [ "${'$'}r" = 0 ]; then printf '%s' "${'$'}v"; elif ! printf '%s' "${'$'}v" | grep -q 'no crontab for'; then printf '%s' "${'$'}v" >&2; exit 1; fi"""
     val context = LocalContext.current
     val listTool = tool in listOf(Tool.Services, Tool.Processes, Tool.Containers)
     fun run(a: Action) {
         scope.launch {
-            loading = true
+            acting = true
             error = ""
             try {
                 val out = withContext(Dispatchers.IO) { execute(session, a.command) }
@@ -166,35 +177,28 @@ fun Operations(session: Session, tool: Tool, host: Host, onContainer: (String) -
             } catch (e: Exception) {
                 error = e.message.orEmpty()
             } finally {
-                loading = false
+                acting = false
             }
         }
     }
     LaunchedEffect(session, tool, refresh, days) {
-        loading = true
-        error = ""
-        cronReady = false
-        try {
-            if (tool == Tool.Schedule) {
-                baseCron = withContext(Dispatchers.IO) { execute(session, readCron) }
-                cronReady = true
-            }
+        report.refresh(panelScope, force = refresh > 0) {
+            val crontab = if (tool == Tool.Schedule) execute(session, readCron) else null
             val cmd =
                 when (tool) {
                     Tool.History ->
                         """printf 'RECENT BOOTS\n'; last -x reboot 2>/dev/null | head -6; printf '\nCPU HISTORY · UTC\n'; if command -v sadf >/dev/null; then for n in $(seq ${days-1} -1 0); do d=$(date -d "${'$'}n days ago" +%d); for f in "/var/log/sysstat/sa${'$'}d" "/var/log/sa/sa${'$'}d"; do [ -r "${'$'}f" ] || continue; sadf -d "${'$'}f" -- -u 2>/dev/null | awk -F';' 'NF >= 8 && $1 !~ /^#/ && NR % 6 == 0 {printf "%s  %5.1f%%\n",$3,100-${'$'}NF}'; break; done; done; else printf 'Install sysstat and enable its collection timer to retain CPU history on this host.'; fi"""
                     else -> tool.listing
                 }
-            raw = withContext(Dispatchers.IO) { execute(session, cmd) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            raw = ""
-            error = e.message.orEmpty()
-        } finally {
-            loading = false
+            ToolReport(execute(session, cmd), crontab)
         }
     }
+    val rows =
+        remember(tool, raw, filter) {
+            if (listTool)
+                records(tool, raw).filter { (it.title + it.detail).contains(filter, true) }
+            else emptyList()
+        }
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(9.dp),
         contentPadding = PaddingValues(bottom = 12.dp),
@@ -222,8 +226,10 @@ fun Operations(session: Session, tool: Tool, host: Host, onContainer: (String) -
                     }
             }
         }
-        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mint) }
+        if (loading && report.value == null)
+            item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mint) }
         if (error.isNotBlank()) item { Output(error) }
+        if (report.error.isNotBlank()) item { Output(report.error) }
         if (tool == Tool.Schedule)
             item {
                 Glass {
@@ -255,7 +261,6 @@ fun Operations(session: Session, tool: Tool, host: Host, onContainer: (String) -
                     label = { Text("Filter " + tool.title.lowercase()) },
                 )
             }
-            val rows = records(tool, raw).filter { (it.title + it.detail).contains(filter, true) }
             if (!loading && error.isBlank() && rows.isEmpty())
                 item { Text("No matching entries", color = Muted) }
             items(rows) { row ->

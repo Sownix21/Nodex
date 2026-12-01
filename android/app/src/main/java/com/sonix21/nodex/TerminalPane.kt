@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 import android.annotation.SuppressLint
 import android.os.Handler
@@ -166,7 +166,12 @@ fun TerminalPane(
                     "Terminal renderer did not start. Check Android System WebView and reopen the shell."
             }
         }
-        LaunchedEffect(visible, ready) { if (visible && ready) screenView?.reportSize() }
+        LaunchedEffect(visible, ready) {
+            if (ready) {
+                web.evaluateJavascript("setTerminalVisible($visible)", null)
+                if (visible) screenView?.reportSize()
+            }
+        }
         LaunchedEffect(ready, session) {
             if (!ready) return@LaunchedEffect
             var ch: SshChannel? = null

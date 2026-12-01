@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 enum class Mark(val resource: Int) {
     Add(R.drawable.glyph_plus),

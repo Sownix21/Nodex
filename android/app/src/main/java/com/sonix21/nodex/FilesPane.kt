@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,23 +51,29 @@ private fun unique(ch: ChannelSftp, path: String) {
 private data class Edit(val path: String, val original: ByteArray, val text: String)
 
 @Composable
-fun FilesPane(session: Session) {
+internal fun FilesPane(
+    session: Session,
+    path: String,
+    navigate: (String) -> Unit,
+    listing: PanelSnapshot<Pair<String, List<RemoteEntry>>>,
+    panelScope: CoroutineScope,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var path by remember { mutableStateOf(".") }
-    var absolute by remember { mutableStateOf("") }
-    var entries by remember { mutableStateOf(emptyList<RemoteEntry>()) }
+    val absolute = listing.value?.first.orEmpty()
+    val entries = listing.value?.second.orEmpty()
     var selected by remember { mutableStateOf<RemoteEntry?>(null) }
     var action by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var edit by remember { mutableStateOf<Edit?>(null) }
     var original by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    val busy = working || listing.loading || listing.value == null
     var refresh by remember { mutableIntStateOf(0) }
     fun operation(done: String, work: (ChannelSftp) -> Unit) {
         if (busy) return
-        busy = true
+        working = true
         message = ""
         scope.launch {
             try {
@@ -79,7 +85,7 @@ fun FilesPane(session: Session) {
             } catch (e: Exception) {
                 message = e.localizedMessage ?: "SFTP operation failed"
             } finally {
-                busy = false
+                working = false
             }
         }
     }
@@ -135,36 +141,21 @@ fun FilesPane(session: Session) {
         remember(backupKey) { context.getSharedPreferences("sftp-backups", 0) to backupKey }
     val vault = remember { Vault(context) }
     LaunchedEffect(session, path, refresh) {
-        busy = true
-        try {
-            val list =
-                withContext(Dispatchers.IO) {
-                    withFiles(session) { ch ->
-                        val dir = ch.realpath(path)
-                        val rows = mutableListOf<RemoteEntry>()
-                        ch.ls(
-                            literal(dir),
-                            ChannelSftp.LsEntrySelector { e ->
-                                if (e.filename != "." && e.filename != "..")
-                                    rows += RemoteEntry(e.filename, e.attrs.isDir, e.attrs.size)
-                                ChannelSftp.LsEntrySelector.CONTINUE
-                            },
-                        )
-                        dir to
-                            rows.sortedWith(
-                                compareByDescending<RemoteEntry> { it.dir }.thenBy { it.name }
-                            )
-                    }
-                }
-            absolute = list.first
-            entries = list.second
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            entries = emptyList()
-            message = e.message.orEmpty()
-        } finally {
-            busy = false
+        listing.refresh(panelScope, force = refresh > 0) {
+            withFiles(session) { ch ->
+                val dir = ch.realpath(path)
+                val rows = mutableListOf<RemoteEntry>()
+                ch.ls(
+                    literal(dir),
+                    ChannelSftp.LsEntrySelector { e ->
+                        if (e.filename != "." && e.filename != "..")
+                            rows += RemoteEntry(e.filename, e.attrs.isDir, e.attrs.size)
+                        ChannelSftp.LsEntrySelector.CONTINUE
+                    },
+                )
+                dir to
+                    rows.sortedWith(compareByDescending<RemoteEntry> { it.dir }.thenBy { it.name })
+            }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,8 +167,8 @@ fun FilesPane(session: Session) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 IconButton(
-                    enabled = !busy && absolute != "/",
-                    onClick = { path = absolute.substringBeforeLast('/').ifEmpty { "/" } },
+                    enabled = !working && !listing.loading && absolute.ifBlank { path } !in listOf("/", "."),
+                    onClick = { navigate(absolute.ifBlank { path }.substringBeforeLast('/').ifEmpty { "/" }) },
                 ) {
                     Glyph(Mark.DriveFolderUpload, "Parent directory")
                 }
@@ -202,20 +193,22 @@ fun FilesPane(session: Session) {
                 ) {
                     Glyph(Mark.NoteAdd, "New file")
                 }
-                IconButton(enabled = !busy, onClick = { refresh++ }) {
+                IconButton(enabled = !working && !listing.loading, onClick = { refresh++ }) {
                     Glyph(Mark.Refresh, "Refresh")
                 }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (working || (listing.loading && listing.value == null))
+            LinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotBlank()) Text(message, color = Muted, fontSize = 12.sp)
+        if (listing.error.isNotBlank()) Text(listing.error, color = MaterialTheme.colorScheme.error)
         if (!busy && entries.isEmpty()) Text("No entries", color = Muted)
         LazyColumn {
             items(entries, key = { it.name }) { e ->
                 Row(
                     Modifier.fillMaxWidth()
                         .clickable(enabled = !busy) {
-                            if (e.dir) path = child(absolute, e.name)
+                            if (e.dir) navigate(child(absolute, e.name))
                             else {
                                 selected = e
                                 original = child(absolute, e.name)
@@ -265,7 +258,7 @@ fun FilesPane(session: Session) {
                         TextButton(
                             onClick = {
                                 selected = null
-                                busy = true
+                                working = true
                                 val target = original
                                 scope.launch {
                                     try {
@@ -288,7 +281,7 @@ fun FilesPane(session: Session) {
                                     } catch (e: Exception) {
                                         message = e.message.orEmpty()
                                     } finally {
-                                        busy = false
+                                        working = false
                                     }
                                 }
                             }

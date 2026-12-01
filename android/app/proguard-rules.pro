@@ -13,4 +13,4 @@
 -dontwarn org.ietf.jgss.**
 
 # JavaScript calls these names from the packaged terminal renderer.
--keepclassmembers class io.github.sownix21.nodex.ShellInput { @android.webkit.JavascriptInterface <methods>; }
+-keepclassmembers class com.sonix21.nodex.ShellInput { @android.webkit.JavascriptInterface <methods>; }

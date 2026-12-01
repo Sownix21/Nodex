@@ -378,7 +378,7 @@ jobs:
       - name: Prepare isolated SSH server and emulator
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y openssh-server
+          sudo apt-get update -qq && sudo apt-get install -y openssh-server sshpass
           password=$(openssl rand -hex 20)
           echo "::add-mask::$password"
           sudo useradd -m -s /bin/bash nodexqa
@@ -390,6 +390,7 @@ jobs:
           sudo install -d -m 0755 /run/sshd
           sudo ssh-keygen -A
           sudo /usr/sbin/sshd -f /dev/null -o ListenAddress=127.0.0.1 -p 2222 -o AllowUsers=nodexqa -o PermitRootLogin=no -o PasswordAuthentication=yes -o Subsystem="sftp internal-sftp" -o PidFile=/run/nodex-test-sshd.pid
+          SSHPASS="$password" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUNNER_TEMP/nodex-test-hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -p 2222 nodexqa@127.0.0.1 true
           fingerprints=$(for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key" | awk '{print $2}'; done | xargs)
           echo "SMOKE_FINGERPRINTS=$fingerprints" >> "$GITHUB_ENV"
           echo "SMOKE_PROOFS=$proof" >> "$GITHUB_ENV"

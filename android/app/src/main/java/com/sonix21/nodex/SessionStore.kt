@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel

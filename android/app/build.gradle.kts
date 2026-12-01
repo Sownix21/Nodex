@@ -20,10 +20,10 @@ val desktopDesign = tasks.register<Exec>("prepareDesktopDesign") {
     commandLine("node","scripts/android-design.cjs",designOutput.get().asFile.absolutePath)
 }
 android {
-    namespace = "io.github.sownix21.nodex"
+    namespace = "com.sonix21.nodex"
     compileSdk = 36
     defaultConfig {
-        applicationId = "io.github.sownix21.nodex"
+        applicationId = "com.sonix21.nodex"
         minSdk = 26
         targetSdk = 36
         val palette = rootProject.file("../frontend/src/workspace-theme.css").readText()

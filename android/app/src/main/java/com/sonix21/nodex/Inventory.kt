@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 import android.util.Base64
 import java.security.SecureRandom

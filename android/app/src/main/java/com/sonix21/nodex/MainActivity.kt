@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 import android.os.Bundle
 import android.view.WindowManager
@@ -309,14 +309,23 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                         }
                     if (session != null) {
                         key(session) {
+                            val panelScope = rememberCoroutineScope()
+                            val reports = remember {
+                                mutableMapOf<Pair<Tool, Int>, PanelSnapshot<ToolReport>>()
+                            }
+                            var directory by remember { mutableStateOf(".") }
+                            val files =
+                                remember(directory) {
+                                    PanelSnapshot<Pair<String, List<RemoteEntry>>>()
+                                }
                             SectionTabs(tab, tool) { page, section ->
                                 tab = page
                                 tool = section
                             }
-                            var terminalOpened by remember { mutableStateOf(tab == Page.Terminal) }
-                            LaunchedEffect(tab) { if (tab == Page.Terminal) terminalOpened = true }
+                            var terminalOpened by remember { mutableStateOf(false) }
+                            SideEffect { if (tab == Page.Terminal) terminalOpened = true }
                             Box(Modifier.weight(1f).fillMaxWidth()) {
-                                if (terminalOpened)
+                                if (terminalOpened || tab == Page.Terminal)
                                     Box(
                                         if (tab == Page.Terminal) Modifier.fillMaxSize()
                                         else Modifier.size(0.dp).clipToBounds()
@@ -356,14 +365,27 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                                                     { tab = Page.Terminal },
                                                     { tab = Page.Files },
                                                 )
-                                            Page.Files -> FilesPane(session)
+                                            Page.Files ->
+                                                FilesPane(
+                                                    session,
+                                                    directory,
+                                                    { directory = it },
+                                                    files,
+                                                    panelScope,
+                                                )
                                             Page.Tools ->
                                                 if (task != null)
                                                     Column {
                                                         if (task == Tool.Commands)
                                                             CommandPane(session, vault)
                                                         else
-                                                            Operations(session, task, host) { id ->
+                                                            Operations(
+                                                                session,
+                                                                task,
+                                                                host,
+                                                                reports,
+                                                                panelScope,
+                                                            ) { id ->
                                                                 container = id
                                                                 tab = Page.Terminal
                                                             }

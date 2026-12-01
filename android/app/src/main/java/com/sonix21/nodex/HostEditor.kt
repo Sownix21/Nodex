@@ -1,4 +1,4 @@
-package io.github.sownix21.nodex
+package com.sonix21.nodex
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,6 +8,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,8 +23,6 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -86,8 +86,9 @@ fun HostEditor(initial: Host, close: () -> Unit, save: (Host) -> Unit) {
                     org.json.JSONObject(initial.desktop).optString("authType") == "key"
             )
         }
-    var password by remember(initial) { mutableStateOf(if (keyMode) "" else initial.password) }
-    var passphrase by remember(initial) { mutableStateOf(if (keyMode) initial.password else "") }
+    val password = remember(initial) { TextFieldState(if (keyMode) "" else initial.password) }
+    val passphrase = remember(initial) { TextFieldState(if (keyMode) initial.password else "") }
+    val proxyPassword = remember(initial) { TextFieldState(initial.proxyPass) }
     val importedKeyPath = org.json.JSONObject(initial.desktop).optString("keyPath")
     val valid =
         h.address.trim().removeSurrounding("[", "]").isNotBlank() &&
@@ -220,12 +221,10 @@ fun HostEditor(initial: Host, close: () -> Unit, save: (Host) -> Unit) {
                                 )
                             }
                         }
-                        HostField(
+                        SecretField(
                             if (keyMode) passphrase else password,
-                            { if (keyMode) passphrase = it else password = it },
                             if (keyMode) "Key passphrase" else "Password",
                             "password",
-                            secret = true,
                         )
                     }
                     Glass {
@@ -285,13 +284,7 @@ fun HostEditor(initial: Host, close: () -> Unit, save: (Host) -> Unit) {
                                         "Proxy username",
                                         "proxy_user",
                                     )
-                                    HostField(
-                                        h.proxyPass,
-                                        { h = h.copy(proxyPass = it) },
-                                        "Proxy password",
-                                        "proxy_password",
-                                        secret = true,
-                                    )
+                                    SecretField(proxyPassword, "Proxy password", "proxy_password")
                                 }
                             }
                         }
@@ -317,7 +310,8 @@ fun HostEditor(initial: Host, close: () -> Unit, save: (Host) -> Unit) {
                                 name = h.name.trim().ifBlank { address },
                                 desktop = metadata.toString(),
                                 privateKey = if (keyMode) h.privateKey else "",
-                                password = if (keyMode) passphrase else password,
+                                password = (if (keyMode) passphrase else password).text.toString(),
+                                proxyPass = proxyPassword.text.toString(),
                                 proxyHost = h.proxyHost.trim(),
                                 proxyPort = proxyPort.toIntOrNull() ?: 1080,
                             )
@@ -359,7 +353,6 @@ private fun HostField(
     modifier: Modifier = Modifier,
     hint: String = "",
     keyboard: KeyboardType = KeyboardType.Text,
-    secret: Boolean = false,
     invalid: Boolean = false,
 ) {
     OutlinedTextField(
@@ -375,19 +368,30 @@ private fun HostField(
                 { Text(hint) }
             },
         shape = RoundedCornerShape(15.dp),
-        colors =
-            OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = Rim,
-                focusedBorderColor = Mint,
-                unfocusedContainerColor = Ink.copy(alpha = .42f),
-                focusedContainerColor = Ink.copy(alpha = .58f),
-            ),
-        visualTransformation =
-            if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        colors = hostFieldColors(),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next),
+    )
+}
+
+@Composable
+private fun hostFieldColors() =
+    OutlinedTextFieldDefaults.colors(
+        unfocusedBorderColor = Rim,
+        focusedBorderColor = Mint,
+        unfocusedContainerColor = Ink.copy(alpha = .42f),
+        focusedContainerColor = Ink.copy(alpha = .58f),
+    )
+
+@Composable
+private fun SecretField(state: TextFieldState, label: String, tag: String) {
+    OutlinedSecureTextField(
+        state = state,
+        modifier = Modifier.fillMaxWidth().testTag(tag),
+        label = { Text(label, maxLines = 1) },
+        shape = RoundedCornerShape(15.dp),
+        colors = hostFieldColors(),
+        textObfuscationMode = TextObfuscationMode.Hidden,
         keyboardOptions =
-            KeyboardOptions(
-                keyboardType = if (secret) KeyboardType.Password else keyboard,
-                imeAction = if (secret) ImeAction.Done else ImeAction.Next,
-            ),
+            KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
     )
 }

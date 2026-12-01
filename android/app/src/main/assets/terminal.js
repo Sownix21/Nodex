@@ -3,6 +3,7 @@ try {
   const term = new Terminal({allowProposedApi: true, scrollback: 1200});
   let offset = 0;
   let scheduled = false;
+  let visible = true;
   let lastBase = 0;
   let cursorVisible = true;
   term.parser.registerCsiHandler({prefix:'?', final:'l'}, params => { if(params.includes(25)) cursorVisible=false; return false; });
@@ -14,6 +15,7 @@ try {
   }
   function render() {
     scheduled = false;
+    if (!visible) return;
     const buffer = term.buffer.active;
     if (offset && buffer.baseY > lastBase) offset += buffer.baseY-lastBase;
     lastBase = buffer.baseY;
@@ -41,9 +43,10 @@ try {
     NodexTerminal.frame(JSON.stringify({lines, x:buffer.cursorX, y:cursorVisible&&!offset?buffer.cursorY:-1, app:term.modes.applicationCursorKeysMode, paste:term.modes.bracketedPasteMode}));
   }
   function schedule() {
-    if (!scheduled) {scheduled=true; setTimeout(render,16);}
+    if (visible && !scheduled) {scheduled=true; setTimeout(render,16);}
   }
-  window.fitShell=(cols,rows)=>{if(cols>0 && rows>0){term.resize(cols,rows);NodexTerminal.resize(cols,rows);schedule();}};
+  window.setTerminalVisible=show=>{visible=show;if(show)schedule();};
+  window.fitShell=(cols,rows)=>{if(cols>0 && rows>0 && (cols!==term.cols || rows!==term.rows)){term.resize(cols,rows);NodexTerminal.resize(cols,rows);schedule();}};
   window.scrollShell=delta=>{offset=Math.max(0,Math.min(term.buffer.active.baseY,offset+delta));schedule();};
   window.receive=data=>term.write(Uint8Array.from(atob(data),c=>c.charCodeAt(0)),()=>{
     NodexTerminal.acknowledged();

@@ -7,7 +7,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-PACKAGE = "io.github.sownix21.nodex"
+PACKAGE = "com.sonix21.nodex"
 
 
 def adb(*args):
@@ -113,11 +113,30 @@ def capture(name):
 
 def edit(field, value, replace=False):
     tap(resource=field)
-    if replace:
-        shell("input", "keyevent", "KEYCODE_MOVE_END")
-        for _ in range(2):
-            shell("input", "keyevent", "KEYCODE_DEL")
-    text(value)
+    def current():
+        for node in hierarchy().iter("node"):
+            if node.get("resource-id") == field and node.get("focused") == "true":
+                return node.get("text", "")
+        return None
+
+    existing = None
+    for _ in range(5):
+        existing = current()
+        if existing is not None:
+            break
+    assert existing is not None, f"{field} did not receive focus"
+    if replace and existing:
+        shell("input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * len(existing)))
+    # Android's input tool synthesizes hardware key events. Give the IME time to
+    # commit each chunk, and verify the resulting field before submitting a profile.
+    for i in range(0, len(value), 2):
+        text(value[i:i+2])
+        time.sleep(.06)
+    actual = current()
+    if field == "password":
+        assert actual is not None and len(actual) == len(value), "Password input length differs"
+    else:
+        assert actual == value, f"{field} input differs"
     hide_keyboard()
 
 

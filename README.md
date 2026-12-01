@@ -21,6 +21,8 @@ Windows saves credentials in an AES-GCM inventory and uses the OS credential man
 
 ## Android workspace
 
+Starting with 0.6.1, the Android package ID is `com.sonix21.nodex`. Android installs it alongside older releases. To transfer profiles, open **Workspace settings → Export encrypted inventory** in the old app and use **Import encrypted inventory** in the new app. Verify the host fingerprint on first connection.
+
 Open the sidebar to switch between the fleet and saved hosts. On tablets the sidebar stays visible. In a server, swipe the tab strip or tap the grid at its right edge to jump directly to Terminal, Files, Processes, Services, Docker, or another panel.
 
 Tap the terminal to type. The touch row provides Escape, Tab, interrupt, end-of-input, cursor keys, and paste. Drag vertically to review the session scrollback. The shell stays open while you browse another tab on the same server. A lost network connection opens a new shell after reconnection. Enable **Resume terminal with tmux** in workspace settings to resume the remote session when the host has tmux installed.
