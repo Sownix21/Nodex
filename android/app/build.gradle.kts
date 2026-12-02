@@ -55,6 +55,7 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     packaging.resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF","META-INF/INDEX.LIST")
+    sourceSets["main"].assets.srcDir(rootProject.file("../shared"))
     sourceSets["main"].res.srcDir(designOutput)
     sourceSets["main"].assets.srcDir(terminalAssets.map { it.destinationDir })
 }

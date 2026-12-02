@@ -62,6 +62,15 @@ internal fun FilesPane(
     val scope = rememberCoroutineScope()
     val absolute = listing.value?.first.orEmpty()
     val entries = listing.value?.second.orEmpty()
+    var query by remember(path) { mutableStateOf("") }
+    var showHidden by remember { mutableStateOf(true) }
+    val visibleEntries =
+        remember(entries, query, showHidden) {
+            entries.filter {
+                (showHidden || !it.name.startsWith(".")) &&
+                    it.name.contains(query, ignoreCase = true)
+            }
+        }
     var selected by remember { mutableStateOf<RemoteEntry?>(null) }
     var action by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -91,7 +100,7 @@ internal fun FilesPane(
     }
     val download =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/octet-stream")
+            ActivityResultContracts.CreateDocument("application/octet-stream"),
         ) { uri ->
             if (uri != null) {
                 val source = original
@@ -133,7 +142,7 @@ internal fun FilesPane(
             java.security.MessageDigest.getInstance("SHA-256")
                 .digest(
                     (session.userName + "@" + session.host + ":" + session.port + original)
-                        .toByteArray()
+                        .toByteArray(),
                 )
                 .joinToString("") { "%02x".format(it) }
         }
@@ -159,7 +168,7 @@ internal fun FilesPane(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle("Remote files")
+        SectionTitle("Remote files", listing.value?.let { "${entries.size} entries" })
         Glass {
             Mono(absolute.ifBlank { path }, Mint)
             Row(
@@ -207,9 +216,24 @@ internal fun FilesPane(
             LinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotBlank()) Text(message, color = Muted, fontSize = 12.sp)
         if (listing.error.isNotBlank()) Text(listing.error, color = MaterialTheme.colorScheme.error)
-        if (!busy && entries.isEmpty()) Text("No entries", color = Muted)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                query,
+                { query = it },
+                Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("Filter files") },
+                shape = SurfaceShape,
+            )
+            FilterChip(showHidden, { showHidden = !showHidden }, { Text("Hidden") })
+        }
+        if (!busy && visibleEntries.isEmpty())
+            Text(if (entries.isEmpty()) "No entries" else "No matching files", color = Muted)
         LazyColumn {
-            items(entries, key = { it.name }) { e ->
+            items(visibleEntries, key = { it.name }) { e ->
                 Row(
                     Modifier.fillMaxWidth()
                         .clickable(enabled = !busy) {
@@ -256,7 +280,7 @@ internal fun FilesPane(
                             onClick = {
                                 selected = null
                                 download.launch(e.name)
-                            }
+                            },
                         ) {
                             Text("Download")
                         }
@@ -289,7 +313,7 @@ internal fun FilesPane(
                                         working = false
                                     }
                                 }
-                            }
+                            },
                         ) {
                             Text("Edit text")
                         }
@@ -299,7 +323,7 @@ internal fun FilesPane(
                             selected = null
                             action = "Rename"
                             name = e.name
-                        }
+                        },
                     ) {
                         Text("Rename")
                     }
@@ -308,7 +332,7 @@ internal fun FilesPane(
                             selected = null
                             action = if (e.dir) "Remove empty folder" else "Remove file"
                             name = e.name
-                        }
+                        },
                     ) {
                         Text("Remove")
                     }
@@ -385,19 +409,18 @@ internal fun FilesPane(
                         TextButton(
                             onClick = {
                                 runCatching {
-                                        val sealed =
-                                            android.util.Base64.decode(
-                                                backup.first.getString(backup.second, null),
-                                                android.util.Base64.NO_WRAP,
-                                            )
-                                        edit =
-                                            draft.copy(
-                                                text =
-                                                    vault.decrypt(sealed).toString(Charsets.UTF_8)
-                                            )
-                                    }
+                                    val sealed =
+                                        android.util.Base64.decode(
+                                            backup.first.getString(backup.second, null),
+                                            android.util.Base64.NO_WRAP,
+                                        )
+                                    edit =
+                                        draft.copy(
+                                            text = vault.decrypt(sealed).toString(Charsets.UTF_8),
+                                        )
+                                }
                                     .onFailure { message = it.message.orEmpty() }
-                            }
+                            },
                         ) {
                             Text("Restore previous text")
                         }
@@ -419,7 +442,7 @@ internal fun FilesPane(
                                 attrs.isReg &&
                                     ch.get(target)
                                         .use { it.bounded(256 * 1024) }
-                                        .contentEquals(draft.original)
+                                        .contentEquals(draft.original),
                             ) {
                                 "File changed remotely. Reopen it before saving."
                             }
@@ -444,7 +467,7 @@ internal fun FilesPane(
                                 runCatching { ch.rm(tmp) }
                             }
                         }
-                    }
+                    },
                 ) {
                     Text("Save")
                 }

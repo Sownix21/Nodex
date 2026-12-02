@@ -38,7 +38,7 @@ fun WorkspaceSettings(
     var threshold by remember { mutableIntStateOf(store.threshold) }
     val export =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/octet-stream")
+            ActivityResultContracts.CreateDocument("application/octet-stream"),
         ) { uri ->
             val password = pass
             pass = ""
@@ -231,7 +231,7 @@ fun WorkspaceSettings(
                     onClick = {
                         mode = ""
                         pass = ""
-                    }
+                    },
                 ) {
                     Text("Cancel")
                 }
@@ -250,14 +250,12 @@ fun CommandPane(session: Session, vault: Vault) {
     LaunchedEffect(Unit) {
         prefs.getString("snippets", null)?.let {
             runCatching {
-                    val a =
-                        JSONArray(
-                            vault
-                                .decrypt(Base64.decode(it, Base64.DEFAULT))
-                                .toString(Charsets.UTF_8)
-                        )
-                    snippets = List(a.length()) { i -> a.getString(i) }
-                }
+                val a =
+                    JSONArray(
+                        vault.decrypt(Base64.decode(it, Base64.DEFAULT)).toString(Charsets.UTF_8),
+                    )
+                snippets = List(a.length()) { i -> a.getString(i) }
+            }
                 .onFailure { result = "Cannot open saved snippets" }
         }
     }
@@ -276,50 +274,59 @@ fun CommandPane(session: Session, vault: Vault) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SectionTitle("Quick commands")
-        OutlinedTextField(
-            command,
-            { command = it },
-            Modifier.fillMaxWidth(),
-            label = { Text("Shell command") },
-            maxLines = 5,
-        )
-        Row {
-            Button(
-                enabled = command.isNotBlank() && !busy,
-                onClick = {
-                    val cmd = command
-                    busy = true
-                    scope.launch {
-                        try {
-                            result =
-                                withContext(Dispatchers.IO) { execute(session, cmd) }
-                                    .ifBlank { "Command completed" }
-                        } catch (e: Exception) {
-                            result = e.message.orEmpty()
-                        } finally {
-                            busy = false
+        Glass {
+            OutlinedTextField(
+                command,
+                { command = it },
+                Modifier.fillMaxWidth(),
+                label = { Text("Shell command") },
+                maxLines = 5,
+            )
+            Row {
+                Button(
+                    enabled = command.isNotBlank() && !busy,
+                    onClick = {
+                        val cmd = command
+                        busy = true
+                        scope.launch {
+                            try {
+                                result =
+                                    withContext(Dispatchers.IO) { execute(session, cmd) }
+                                        .ifBlank { "Command completed" }
+                            } catch (e: Exception) {
+                                result = e.message.orEmpty()
+                            } finally {
+                                busy = false
+                            }
                         }
-                    }
-                },
-            ) {
-                Text("Run")
-            }
-            TextButton(
-                enabled = command.isNotBlank() && command !in snippets,
-                onClick = { persist((snippets + command).takeLast(50)) },
-            ) {
-                Text("Save snippet")
+                    },
+                ) {
+                    Text("Run")
+                }
+                TextButton(
+                    enabled = command.isNotBlank() && command !in snippets,
+                    onClick = { persist((snippets + command).takeLast(50)) },
+                ) {
+                    Text("Save snippet")
+                }
             }
         }
+        SectionTitle("Command library")
         listOf("uptime", "df -h", "free -h").plus(snippets).distinct().forEach { s ->
-            Row {
-                TextButton(onClick = { command = s }, modifier = Modifier.weight(1f)) { Text(s) }
-                if (s in snippets)
-                    TextButton(onClick = { persist(snippets - s) }) { Text("Remove") }
+            Glass(onClick = { command = s }) {
+                Row {
+                    Column(Modifier.weight(1f)) { Mono(s, Mint) }
+                    if (s in snippets)
+                        TextButton(onClick = { persist(snippets - s) }) { Text("Remove") }
+                }
             }
         }
         if (busy) LinearProgressIndicator()
-        if (result.isNotEmpty()) Output(result)
+        if (result.isNotEmpty())
+            Glass {
+                Text("Output", color = Paper)
+                Output(result)
+            }
     }
 }
 
@@ -405,7 +412,7 @@ fun BroadcastPane(store: SessionStore, close: () -> Unit) {
                                 busy = false
                             }
                         }
-                    }
+                    },
                 ) {
                     Text("Run on selected hosts")
                 }

@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -22,7 +23,7 @@ enum class Tool(val title: String, val glyph: Mark, val detail: String, val list
         "Processes",
         Mark.Processes,
         "CPU and memory by process",
-        "ps -eo pid=,pcpu=,pmem=,comm= --sort=-pcpu | head -100",
+        "ps -eo pid=,pcpu=,pmem=,user=,rss=,comm=",
     ),
     Services(
         "Services",
@@ -40,28 +41,32 @@ enum class Tool(val title: String, val glyph: Mark, val detail: String, val list
         "Network",
         Mark.Hub,
         "Listening sockets and interfaces",
-        "ip -br address && printf '\\n' && ss -lntu",
+        "printf '===INTERFACES===\\n'; ip -br address || exit 1; printf '===SOCKETS===\\n'; ss -Hlntu",
     ),
     Security(
         "Security",
         Mark.Shield,
         "SSH policy, firewall and certificates",
-        """printf 'SSH POLICY\n'; (sshd -T 2>/dev/null || sudo -n sshd -T 2>/dev/null) | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication) ' || echo 'Policy unavailable'
-printf '\nFIREWALL\n'; (ufw status 2>/dev/null || firewall-cmd --state 2>/dev/null || echo 'Firewall status unavailable')
-printf '\nCERTIFICATES\n'; for cert in /etc/letsencrypt/live/*/fullchain.pem; do [ -r "${'$'}cert" ] || continue; openssl x509 -in "${'$'}cert" -noout -subject -enddate; done
-printf '\nFAILED LOGINS\n'; journalctl -u ssh -u sshd --since yesterday --no-pager -n 100 2>/dev/null | grep 'Failed password' | tail -12 || true""",
+        "",
     ),
     Schedule(
         "Schedules",
         Mark.Schedule,
         "User crontab and system timers",
-        "systemctl list-timers --all --no-pager --no-legend",
+        "LC_ALL=C systemctl list-timers --all --no-pager --no-legend",
     ),
     History("History", Mark.History, "Sysstat samples and recent boots", ""),
     Commands("Commands", Mark.Code, "Quick commands and saved snippets", ""),
 }
 
-private data class Record(val key: String, val title: String, val detail: String)
+private data class Record(
+    val key: String,
+    val title: String,
+    val detail: String,
+    val status: String = "",
+    val cpu: Float? = null,
+    val memory: Float? = null,
+)
 
 private data class Action(val title: String, val command: String, val changes: Boolean = false)
 
@@ -69,23 +74,32 @@ private fun records(tool: Tool, raw: String) =
     raw.lineSequence()
         .filter { it.isNotBlank() }
         .mapNotNull { line ->
-            val f = line.trim().split(Regex("\\s+"), limit = 5)
+            val f = line.trim().split(Regex("\\s+"), limit = if (tool == Tool.Processes) 6 else 5)
             when (tool) {
                 Tool.Processes ->
-                    if (f.size >= 4 && f[0].toLongOrNull() != null)
+                    if (f.size == 6 && f[0].toLongOrNull() != null)
                         Record(
                             f[0],
-                            f.drop(3).joinToString(" "),
-                            "PID ${f[0]}    CPU ${f[1]}%    RAM ${f[2]}%",
+                            f[5],
+                            "PID ${f[0]}   ·   ${f[3]}   ·   ${(f[4].toLongOrNull() ?: 0L)/1024} MiB RSS",
+                            cpu = f[1].toFloatOrNull(),
+                            memory = f[2].toFloatOrNull(),
                         )
                     else null
                 Tool.Services ->
                     if (f.size >= 4 && f[0].endsWith(".service"))
-                        Record(f[0], f[0].removeSuffix(".service"), f.drop(2).joinToString(" · "))
+                        Record(
+                            f[0],
+                            f[0].removeSuffix(".service"),
+                            f.drop(3).joinToString(" · "),
+                            f[2],
+                        )
                     else null
                 Tool.Containers -> {
                     val d = line.split('|', limit = 4)
-                    if (d.size == 4) Record(d[0], d[1], d[2] + " · " + d[3]) else null
+                    if (d.size == 4)
+                        Record(d[0], d[1], d[2] + " · " + d[3], d[3].substringBefore(' '))
+                    else null
                 }
                 else -> null
             }
@@ -134,7 +148,50 @@ fun Output(text: String) {
     }
 }
 
-internal data class ToolReport(val text: String, val crontab: String?)
+internal data class ToolReport(
+    val text: String,
+    val crontab: String?,
+    val audit: HostAudit? = null,
+    val history: HostHistory? = null,
+)
+
+private fun ToolReport.share(host: String, tool: Tool) = buildString {
+    appendLine("# $host · ${tool.title}")
+    appendLine()
+    when {
+        audit != null -> {
+            appendLine("Security score: ${audit.score}/100 · Grade ${audit.grade}")
+            for (check in audit.checks) {
+                appendLine("\n## ${check.title} · ${check.points}/${check.max}")
+                appendLine(check.value)
+                appendLine(check.hint)
+                appendLine(check.inspect)
+            }
+            for (cert in audit.certificates) appendLine("${cert.name} · expires ${cert.expires}")
+        }
+        history != null -> {
+            appendLine(
+                "Stability score: ${history.stability?.toString() ?: "Insufficient history"}",
+            )
+            for ((label, peak) in history.peaks) appendLine("Peak $label: $peak")
+            appendLine("\nUTC time,CPU %,Memory %")
+            for (point in history.points) appendLine(
+                "${java.time.Instant.ofEpochSecond(point.time)},${point.cpu ?: ""},${point.memory ?: ""}",
+            )
+            appendLine("\nSystem events")
+            history.events.forEach { appendLine(it) }
+            appendLine("\nRecent boots")
+            history.boots.forEach { appendLine(it) }
+        }
+        else -> {
+            crontab?.let {
+                appendLine("User crontab")
+                appendLine(it)
+            }
+            append(text)
+        }
+    }
+}
 
 @Composable
 internal fun Operations(
@@ -155,7 +212,9 @@ internal fun Operations(
     var result by remember { mutableStateOf<String?>(null) }
     var days by remember { mutableIntStateOf(1) }
     var cron by remember { mutableStateOf<String?>(null) }
-    val report = remember(tool, days) { reports.getOrPut(tool to days) { PanelSnapshot() } }
+    var processOrder by remember { mutableIntStateOf(0) }
+    val variant = if (tool == Tool.Processes) processOrder else days
+    val report = remember(tool, variant) { reports.getOrPut(tool to variant) { PanelSnapshot() } }
     val raw = report.value?.text.orEmpty()
     val baseCron = report.value?.crontab.orEmpty()
     val cronReady = report.value?.crontab != null && report.error.isBlank()
@@ -181,16 +240,37 @@ internal fun Operations(
             }
         }
     }
-    LaunchedEffect(session, tool, refresh, days) {
+    LaunchedEffect(session, report, refresh) {
         report.refresh(panelScope, force = refresh > 0) {
-            val crontab = if (tool == Tool.Schedule) execute(session, readCron) else null
+            fun asset(name: String) =
+                context.assets.open(name).bufferedReader().use { it.readText() }
+            val crontab =
+                if (tool == Tool.Schedule) {
+                    try {
+                        execute(session, readCron)
+                    } catch (_: IllegalStateException) {
+                        null
+                    }
+                } else null
             val cmd =
                 when (tool) {
-                    Tool.History ->
-                        """printf 'RECENT BOOTS\n'; last -x reboot 2>/dev/null | head -6; printf '\nCPU HISTORY · UTC\n'; if command -v sadf >/dev/null; then for n in $(seq ${days-1} -1 0); do d=$(date -d "${'$'}n days ago" +%d); for f in "/var/log/sysstat/sa${'$'}d" "/var/log/sa/sa${'$'}d"; do [ -r "${'$'}f" ] || continue; sadf -d "${'$'}f" -- -u 2>/dev/null | awk -F';' 'NF >= 8 && $1 !~ /^#/ && NR % 6 == 0 {printf "%s  %5.1f%%\n",$3,100-${'$'}NF}'; break; done; done; else printf 'Install sysstat and enable its collection timer to retain CPU history on this host.'; fi"""
+                    Tool.History -> "sh -c " + shellArg(asset("host-history.sh")) + " nodex $variant"
+                    Tool.Security -> asset("security-audit.sh")
+                    Tool.Processes ->
+                        "export LC_ALL=C; rows=$(" +
+                            tool.listing +
+                            " --sort=" +
+                            listOf("-pcpu", "-rss", "pid")[variant] +
+                            ") || exit 1; printf '%s\\n' \"\$rows\" | head -100"
                     else -> tool.listing
                 }
-            ToolReport(execute(session, cmd), crontab)
+            val text = execute(session, cmd, seconds = if (tool == Tool.History) 90 else 30)
+            ToolReport(
+                text,
+                crontab,
+                if (tool == Tool.Security) parseAudit(text) else null,
+                if (tool == Tool.History) parseHistory(text) else null,
+            )
         }
     }
     val rows =
@@ -216,11 +296,14 @@ internal fun Operations(
                                 Intent.createChooser(
                                     Intent(Intent.ACTION_SEND)
                                         .setType("text/plain")
-                                        .putExtra(Intent.EXTRA_TEXT, raw),
+                                        .putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            report.value?.share(host.name, tool),
+                                        ),
                                     tool.title,
-                                )
+                                ),
                             )
-                        }
+                        },
                     ) {
                         Glyph(Mark.Share, "Export report")
                     }
@@ -230,24 +313,24 @@ internal fun Operations(
             item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mint) }
         if (error.isNotBlank()) item { Output(error) }
         if (report.error.isNotBlank()) item { Output(report.error) }
-        if (tool == Tool.Schedule)
-            item {
-                Glass {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("User crontab", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        TextButton(enabled = cronReady && !loading, onClick = { cron = baseCron }) {
-                            Text("Edit")
-                        }
-                    }
-                    Output(baseCron.ifBlank { "No scheduled jobs" })
-                    Text("System timers", color = Mint)
-                }
-            }
+        report.value?.audit?.let { auditPanel(it) }
+        if (tool == Tool.Schedule && report.value != null)
+            schedulePanel(raw, report.value?.crontab, cronReady && !loading) { cron = baseCron }
+        if (tool == Tool.Network && report.value != null) networkPanel(raw)
         if (tool == Tool.History)
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1, 7, 30).forEach {
                         FilterChip(days == it, { days = it }, { Text("${it}d") })
+                    }
+                }
+            }
+        report.value?.history?.let { historyPanel(it, days) }
+        if (tool == Tool.Processes)
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("CPU", "Memory", "PID").forEachIndexed { index, label ->
+                        FilterChip(processOrder == index, { processOrder = index }, { Text(label) })
                     }
                 }
             }
@@ -263,13 +346,48 @@ internal fun Operations(
             }
             if (!loading && error.isBlank() && rows.isEmpty())
                 item { Text("No matching entries", color = Muted) }
-            items(rows) { row ->
+            if (raw.isNotEmpty())
+                item {
+                    Mono(
+                        when (tool) {
+                            Tool.Processes -> "${rows.size} processes · up to 100 per query"
+                            Tool.Services ->
+                                "${rows.count { it.status == "active" }} active  ·  ${rows.count { it.status == "failed" }} failed"
+                            else ->
+                                "${rows.count { it.status == "Up" }} running  ·  ${rows.size} containers"
+                        },
+                    )
+                }
+            items(rows, key = { it.key }) { row ->
                 Glass(onClick = { selected = row }) {
-                    Text(row.title, fontWeight = FontWeight.SemiBold, color = Paper)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            row.title,
+                            Modifier.weight(1f),
+                            fontWeight = FontWeight.SemiBold,
+                            color = Paper,
+                        )
+                        if (row.status.isNotBlank())
+                            StatePill(
+                                row.status,
+                                when (row.status) {
+                                    "active",
+                                    "Up" -> Mint
+                                    "failed",
+                                    "Exited" -> Color(0xffffac96)
+                                    else -> Muted
+                                },
+                            )
+                    }
                     Mono(row.detail)
+                    if (tool == Tool.Processes)
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            ResourceMeter("CPU", row.cpu, Mint, Modifier.weight(1f))
+                            ResourceMeter("Memory", row.memory, Iris, Modifier.weight(1f))
+                        }
                 }
             }
-        } else if (raw.isNotEmpty()) item { Output(raw) }
+        }
     }
     selected?.let { row ->
         AlertDialog(
@@ -283,7 +401,7 @@ internal fun Operations(
                             onClick = {
                                 selected = null
                                 if (a.changes) pending = a else run(a)
-                            }
+                            },
                         ) {
                             Text(a.title)
                         }
@@ -293,7 +411,7 @@ internal fun Operations(
                             onClick = {
                                 selected = null
                                 onContainer(row.key)
-                            }
+                            },
                         ) {
                             Text("Open container shell")
                         }
@@ -312,7 +430,7 @@ internal fun Operations(
                     onClick = {
                         pending = null
                         run(a)
-                    }
+                    },
                 ) {
                     Text("Run")
                 }
@@ -347,7 +465,7 @@ internal fun Operations(
                                 " | crontab -"
                         cron = null
                         run(Action("Save crontab", cmd, true))
-                    }
+                    },
                 ) {
                     Text("Save")
                 }

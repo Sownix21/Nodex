@@ -23,6 +23,7 @@ import com.jcraft.jsch.Session
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import org.json.JSONArray
 import org.json.JSONObject
 
 private class ShellInput(
@@ -37,6 +38,16 @@ private class ShellInput(
     fun frame(json: String) {
         val screen = JSONObject(json)
         main.post {
+            val lines = latestFrame?.getJSONArray("lines") ?: JSONArray()
+            val count = screen.getInt("count")
+            while (lines.length() > count) lines.remove(lines.length() - 1)
+            val changes = screen.getJSONArray("changes")
+            for (i in 0 until changes.length()) {
+                val row = changes.getJSONArray(i)
+                lines.put(row.getInt(0), row.getJSONArray(1))
+            }
+            screen.remove("changes")
+            screen.put("lines", lines)
             latestFrame = screen
             display(screen)
         }
@@ -44,11 +55,11 @@ private class ShellInput(
 
     private val main = Handler(Looper.getMainLooper())
     val keys = Channel<String>(256)
-    val consumed = Channel<Unit>(1)
+    val credits = Channel<Unit>(4).apply { repeat(4) { trySend(Unit) } }
 
     @JavascriptInterface
     fun acknowledged() {
-        consumed.trySend(Unit)
+        credits.trySend(Unit)
     }
 
     @Volatile var cols = 80
@@ -89,10 +100,12 @@ internal fun rememberTerminalPane(
     visible: Boolean,
     container: String = "",
     resume: Boolean = false,
+    metrics: () -> Sample?,
 ): @Composable () -> Unit {
     val context = LocalContext.current
     var generation by remember { mutableIntStateOf(0) }
     return key(session, generation, container, resume) {
+        var control by remember { mutableStateOf(false) }
         var ready by remember { mutableStateOf(false) }
         var problem by remember { mutableStateOf("") }
         var attached by remember { mutableStateOf(false) }
@@ -160,7 +173,7 @@ internal fun rememberTerminalPane(
         DisposableEffect(web) {
             onDispose {
                 bridge.keys.close()
-                bridge.consumed.close()
+                bridge.credits.close()
                 web.removeJavascriptInterface("NodexTerminal")
                 web.destroy()
             }
@@ -196,7 +209,7 @@ internal fun rememberTerminalPane(
                                 setCommand(
                                     if (container.isBlank())
                                         """if command -v tmux >/dev/null; then exec tmux new-session -A -s nodex; else exec "${'$'}{SHELL:-/bin/sh}" -l; fi"""
-                                    else "docker exec -it " + shellArg(container) + " sh"
+                                    else "docker exec -it " + shellArg(container) + " sh",
                                 )
                             }
                     ch = shell
@@ -220,6 +233,7 @@ internal fun rememberTerminalPane(
                             while (isActive) {
                                 val n = runInterruptible { input.read(bytes) }
                                 if (n < 0) break
+                                bridge.credits.receive()
                                 val b64 = Base64.encodeToString(bytes, 0, n, Base64.NO_WRAP)
                                 withContext(Dispatchers.Main) {
                                     web.evaluateJavascript(
@@ -227,7 +241,6 @@ internal fun rememberTerminalPane(
                                         null,
                                     )
                                 }
-                                bridge.consumed.receive()
                             }
                         } finally {
                             writer.cancel()
@@ -264,7 +277,20 @@ internal fun rememberTerminalPane(
                             factory = { ctx ->
                                 TerminalGrid(
                                         ctx,
-                                        { bridge.keys.trySend(it) },
+                                        { input ->
+                                            val key =
+                                                if (
+                                                    control &&
+                                                        input.length == 1 &&
+                                                        input[0].code in 32..127
+                                                )
+                                                    (input[0].uppercaseChar().code and 31)
+                                                        .toChar()
+                                                        .toString()
+                                                else input
+                                            control = false
+                                            bridge.keys.trySend(key)
+                                        },
                                         { c, r ->
                                             if (ready)
                                                 web.evaluateJavascript("fitShell($c,$r)", null)
@@ -281,6 +307,7 @@ internal fun rememberTerminalPane(
                             onRelease = { if (screenView === it) screenView = null },
                         )
                     }
+                    TerminalMetrics(metrics)
                     Row(
                         Modifier.fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
@@ -293,7 +320,7 @@ internal fun rememberTerminalPane(
                                 val clip =
                                     context
                                         .getSystemService(
-                                            android.content.ClipboardManager::class.java
+                                            android.content.ClipboardManager::class.java,
                                         )
                                         .primaryClip
                                 if (clip != null && clip.itemCount > 0)
@@ -302,11 +329,21 @@ internal fun rememberTerminalPane(
                         ) {
                             Text("Paste", color = Mint)
                         }
+                        FilterChip(
+                            selected = control,
+                            onClick = { control = !control },
+                            enabled = attached && problem.isBlank(),
+                            label = { Text("Ctrl") },
+                        )
                         listOf(
                                 "Esc" to "\u001b",
                                 "Tab" to "\t",
                                 "Ctrl C" to "\u0003",
                                 "Ctrl D" to "\u0004",
+                                "Home" to "\u001b[H",
+                                "End" to "\u001b[F",
+                                "PgUp" to "\u001b[5~",
+                                "PgDn" to "\u001b[6~",
                                 "↑" to "\u001b[A",
                                 "↓" to "\u001b[B",
                                 "←" to "\u001b[D",
@@ -316,7 +353,11 @@ internal fun rememberTerminalPane(
                                 TextButton(
                                     enabled = attached && problem.isBlank(),
                                     onClick = {
-                                        if (value.startsWith("\u001b[") && value.length == 3)
+                                        if (
+                                            value.length == 3 &&
+                                                value.last() in "ABCD" &&
+                                                value.startsWith("\u001b[")
+                                        )
                                             screenView?.arrow(value.last())
                                         else bridge.keys.trySend(value)
                                     },
@@ -329,5 +370,22 @@ internal fun rememberTerminalPane(
             }
         }
         pane
+    }
+}
+
+@Composable
+private fun TerminalMetrics(latest: () -> Sample?) {
+    val sample = latest() ?: return
+    HorizontalDivider(color = Rim)
+    Row(
+        Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(15.dp),
+    ) {
+        Mono("CPU ${pct(sample.cpu)}", Mint)
+        Mono("RAM ${pct(sample.ram)}", Iris)
+        Mono("Disk ${pct(sample.disk)}")
+        Mono("↓ ${rate(sample.rxRate)}")
     }
 }

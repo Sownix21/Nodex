@@ -359,6 +359,7 @@ private fun Workspace(vault: Vault, store: SessionStore) {
                                             terminalVisible,
                                             container,
                                             store.tmux,
+                                            metrics = { link.samples.lastOrNull() },
                                         )
                                     else null
                                 HorizontalPager(

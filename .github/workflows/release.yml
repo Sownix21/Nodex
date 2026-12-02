@@ -343,6 +343,8 @@ jobs:
           node-version: '22'
       - name: Prepare terminal assets
         run: npm ci --prefix frontend
+      - name: Verify terminal frames
+        run: node .github/scripts/terminal_frames.cjs
       - name: Build and verify signed APK
         env:
           NODEX_KEYSTORE_B64: ${{ secrets.NODEX_KEYSTORE_B64 }}

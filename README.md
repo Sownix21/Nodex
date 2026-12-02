@@ -29,6 +29,10 @@ Open the sidebar to switch between the fleet and saved hosts. On tablets the sid
 
 Tap the terminal to type. The touch row provides Escape, Tab, interrupt, end-of-input, cursor keys, and paste. Drag vertically to review the session scrollback. The shell stays open while you browse another tab on the same server. A lost network connection opens a new shell after reconnection. Enable **Resume terminal with tmux** in workspace settings to resume the remote session when the host has tmux installed.
 
+The Android security dashboard uses the Windows audit collector and scoring weights. Expand a check to view its evidence and copy the inspection command. History charts CPU and memory from sysstat and reports peak pressure, journal errors and reboots for 1, 7 or 30 days. The stability score appears when all six metrics are available. Both reports can be shared from their toolbar.
+
+The process list supports CPU, resident-memory and PID ordering. Remote files can be filtered by name or hidden-file status. The terminal’s resource strip uses the current host’s existing monitoring samples. Tap **Ctrl** before a letter for a control key combination.
+
 Fleet cards and live graphs use samples from connected hosts. Tap a chart to inspect a sample. History reads records already collected by sysstat on the server. Docker, systemd, and crontab actions use the permissions of the connected SSH account.
 
 ## Host identity

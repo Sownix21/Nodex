@@ -6,6 +6,8 @@ try {
   let visible = true;
   let lastBase = 0;
   let cursorVisible = true;
+  let previousRows = [];
+  let previousCursor = "";
   term.parser.registerCsiHandler({prefix:'?', final:'l'}, params => { if(params.includes(25)) cursorVisible=false; return false; });
   term.parser.registerCsiHandler({prefix:'?', final:'h'}, params => { if(params.includes(25)) cursorVisible=true; return false; });
   function color(cell, foreground) {
@@ -21,12 +23,13 @@ try {
     lastBase = buffer.baseY;
     offset = Math.max(0, Math.min(buffer.baseY, offset));
     const top = buffer.baseY-offset;
-    const lines = [];
+    const changes = [];
+    const cell = buffer.getNullCell();
     for (let y=0; y<term.rows; y++) {
       const line=buffer.getLine(top+y), runs=[];
       let run;
       if (line) for (let x=0; x<term.cols; x++) {
-        const c=line.getCell(x);
+        const c=line.getCell(x, cell);
         if (!c) continue;
         const width=c.getWidth();
         if (!width) continue;
@@ -38,9 +41,21 @@ try {
         }
         run[1]+=width; run[5]+=value;
       }
-      lines.push(runs.filter(r=>r[3]!==-1 || (r[4]&6) || r[5].trim().length));
+      const painted = runs.filter(r=>r[3]!==-1 || (r[4]&6) || r[5].trim().length);
+      const signature = JSON.stringify(painted);
+      if (signature !== previousRows[y]) {
+        previousRows[y] = signature;
+        changes.push([y, painted]);
+      }
     }
-    NodexTerminal.frame(JSON.stringify({lines, x:buffer.cursorX, y:cursorVisible&&!offset?buffer.cursorY:-1, app:term.modes.applicationCursorKeysMode, paste:term.modes.bracketedPasteMode}));
+    const cursor = {x:buffer.cursorX, y:cursorVisible&&!offset?buffer.cursorY:-1,
+      app:term.modes.applicationCursorKeysMode, paste:term.modes.bracketedPasteMode};
+    const signature = JSON.stringify(cursor);
+    if (changes.length || previousRows.length !== term.rows || signature !== previousCursor) {
+      NodexTerminal.frame(JSON.stringify({...cursor, count:term.rows, changes}));
+      previousCursor = signature;
+    }
+    previousRows.length = term.rows;
   }
   function schedule() {
     if (visible && !scheduled) {scheduled=true; setTimeout(render,16);}

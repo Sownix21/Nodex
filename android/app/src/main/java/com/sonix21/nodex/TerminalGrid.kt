@@ -67,7 +67,7 @@ internal class TerminalGrid(
 
     fun display(screen: JSONObject) {
         model = screen
-        invalidate()
+        postInvalidateOnAnimation()
     }
 
     fun reportSize() {
@@ -130,7 +130,7 @@ internal class TerminalGrid(
                 ink.isFakeBoldText = flags and 1 != 0
                 ink.isUnderlineText = flags and 2 != 0
                 ink.textSkewX = if (flags and 8 != 0) -.17f else 0f
-                canvas.drawText(r.getString(5).trimEnd(), left, top + baseline, ink)
+                canvas.drawText(r.getString(5), left, top + baseline, ink)
             }
         }
         if (screen.optInt("y", -1) >= 0) {
@@ -149,14 +149,14 @@ internal class TerminalGrid(
         val lines = model?.optJSONArray("lines") ?: return
         info.text =
             buildString {
-                    for (y in 0 until lines.length()) {
-                        val runs = lines.getJSONArray(y)
-                        for (i in 0 until runs.length()) append(
-                            runs.getJSONArray(i).getString(5).trimEnd()
-                        )
-                        append('\n')
-                    }
+                for (y in 0 until lines.length()) {
+                    val runs = lines.getJSONArray(y)
+                    for (i in 0 until runs.length()) append(
+                        runs.getJSONArray(i).getString(5).trimEnd(),
+                    )
+                    append('\n')
                 }
+            }
                 .trimEnd()
     }
 
@@ -231,9 +231,11 @@ internal class TerminalGrid(
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                val composing = minOf(beforeLength.coerceAtLeast(0), pendingComposition.length)
+                pendingComposition = pendingComposition.dropLast(composing)
                 send(
-                    "\u007f".repeat(beforeLength.coerceIn(0, 256)) +
-                        "\u001b[3~".repeat(afterLength.coerceIn(0, 256))
+                    "\u007f".repeat((beforeLength - composing).coerceIn(0, 256)) +
+                        "\u001b[3~".repeat(afterLength.coerceIn(0, 256)),
                 )
                 return true
             }
@@ -268,7 +270,7 @@ internal class TerminalGrid(
                             KeyEvent.KEYCODE_DPAD_DOWN -> 'B'
                             KeyEvent.KEYCODE_DPAD_LEFT -> 'D'
                             else -> 'C'
-                        }
+                        },
                     )
                     return true
                 }
@@ -281,7 +283,7 @@ internal class TerminalGrid(
                         event.getUnicodeChar(
                             event.metaState and
                                 KeyEvent.META_CTRL_MASK.inv() and
-                                KeyEvent.META_ALT_MASK.inv()
+                                KeyEvent.META_ALT_MASK.inv(),
                         )
                     if (c <= 0 || !Character.isValidCodePoint(c))
                         return super.onKeyDown(code, event)
