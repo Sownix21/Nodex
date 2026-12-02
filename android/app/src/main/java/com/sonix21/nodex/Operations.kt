@@ -37,6 +37,7 @@ enum class Tool(val title: String, val glyph: Mark, val detail: String, val list
         "Containers, controls and logs",
         "docker ps -a --format '{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}'",
     ),
+    Storage("Storage", Mark.Storage, "Space by mounted filesystem", "LC_ALL=C df -Pk"),
     Network(
         "Network",
         Mark.Hub,
@@ -153,6 +154,7 @@ internal data class ToolReport(
     val crontab: String?,
     val audit: HostAudit? = null,
     val history: HostHistory? = null,
+    val mounts: List<MountedVolume> = emptyList(),
 )
 
 private fun ToolReport.share(host: String, tool: Tool) = buildString {
@@ -254,7 +256,8 @@ internal fun Operations(
                 } else null
             val cmd =
                 when (tool) {
-                    Tool.History -> "sh -c " + shellArg(asset("host-history.sh")) + " nodex $variant"
+                    Tool.History ->
+                        "sh -c " + shellArg(asset("host-history.sh")) + " nodex $variant"
                     Tool.Security -> asset("security-audit.sh")
                     Tool.Processes ->
                         "export LC_ALL=C; rows=$(" +
@@ -270,6 +273,7 @@ internal fun Operations(
                 crontab,
                 if (tool == Tool.Security) parseAudit(text) else null,
                 if (tool == Tool.History) parseHistory(text) else null,
+                if (tool == Tool.Storage) parseVolumes(text) else emptyList(),
             )
         }
     }
@@ -316,6 +320,7 @@ internal fun Operations(
         report.value?.audit?.let { auditPanel(it) }
         if (tool == Tool.Schedule && report.value != null)
             schedulePanel(raw, report.value?.crontab, cronReady && !loading) { cron = baseCron }
+        if (tool == Tool.Storage) report.value?.let { storagePanel(it.mounts) }
         if (tool == Tool.Network && report.value != null) networkPanel(raw)
         if (tool == Tool.History)
             item {

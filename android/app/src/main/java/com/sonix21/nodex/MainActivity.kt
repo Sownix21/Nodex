@@ -855,6 +855,7 @@ private val sections =
                 Tool.Containers,
                 Tool.Services,
                 Tool.Network,
+                Tool.Storage,
             )
             .map { Section(Page.Tools, it) } +
         listOf(

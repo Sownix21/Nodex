@@ -222,6 +222,10 @@ def main():
     capture("history")
     section("Network")
     find(label="Interfaces")
+    section("Storage")
+    find(label="Mounted filesystems")
+    find(label="Root")
+    capture("storage")
     section("Terminal")
     subprocess.run(["sudo", "pkill", "-KILL", "-u", "nodexqa"], check=True)
     deadline = time.monotonic()+65

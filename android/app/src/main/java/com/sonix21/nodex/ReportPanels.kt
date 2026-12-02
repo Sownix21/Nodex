@@ -224,6 +224,41 @@ internal fun LazyListScope.historyPanel(history: HostHistory, days: Int) {
     }
 }
 
+internal fun LazyListScope.storagePanel(mounts: List<MountedVolume>) {
+    item {
+        SectionTitle(
+            "Mounted filesystems",
+            if (mounts.isEmpty()) "No storage mounts reported" else "${mounts.size} reported",
+        )
+    }
+    items(mounts) { volume ->
+        Glass {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    volume.mount,
+                    Modifier.weight(1f),
+                    color = Paper,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                if (volume.mount == "/") StatePill("Root", Iris)
+            }
+            Mono(volume.source)
+            ResourceMeter(
+                "Space used",
+                volume.percent,
+                if (volume.percent >= 90) Amber else Mint,
+                Modifier.fillMaxWidth(),
+            )
+            Text(
+                "${volumeSize(volume.usedKiB)} of ${volumeSize(volume.sizeKiB)} · ${volumeSize(volume.availableKiB)} available",
+                color = Muted,
+                fontSize = 13.sp,
+            )
+        }
+    }
+}
+
 internal fun LazyListScope.networkPanel(raw: String) {
     val sections = reportSections(raw)
     val interfaces = sections["INTERFACES"].orEmpty()

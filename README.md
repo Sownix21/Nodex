@@ -31,7 +31,7 @@ Tap the terminal to type. The touch row provides Escape, Tab, interrupt, end-of-
 
 The Android security dashboard uses the Windows audit collector and scoring weights. Expand a check to view its evidence and copy the inspection command. History charts CPU and memory from sysstat and reports peak pressure, journal errors and reboots for 1, 7 or 30 days. The stability score appears when all six metrics are available. Both reports can be shared from their toolbar.
 
-The process list supports CPU, resident-memory and PID ordering. Remote files can be filtered by name or hidden-file status. The terminal’s resource strip uses the current host’s existing monitoring samples. Tap **Ctrl** before a letter for a control key combination.
+The process list supports CPU, resident-memory and PID ordering. The Storage tab shows used, available and total space for each reported storage mount, with the root filesystem first. Remote files can be filtered by name or hidden-file status. The terminal’s resource strip uses the current host’s existing monitoring samples. Tap **Ctrl** before a letter for a control key combination.
 
 Fleet cards and live graphs use samples from connected hosts. Tap a chart to inspect a sample. History reads records already collected by sysstat on the server. Docker, systemd, and crontab actions use the permissions of the connected SSH account.
 

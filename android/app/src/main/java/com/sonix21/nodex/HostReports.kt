@@ -4,6 +4,59 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal data class MountedVolume(
+    val mount: String,
+    val source: String,
+    val sizeKiB: Long,
+    val usedKiB: Long,
+    val availableKiB: Long,
+    val percent: Float,
+)
+
+private val volumeLine = Regex("""^\s*(.+?)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\d+)%\s+(.+)$""")
+
+internal fun parseVolumes(raw: String): List<MountedVolume> =
+    raw.lineSequence()
+        .mapNotNull { line ->
+            val fields = volumeLine.matchEntire(line)?.groupValues ?: return@mapNotNull null
+            val mount = fields[6].trimEnd()
+            if (
+                mount != "/" &&
+                    (fields[1] in setOf("tmpfs", "devtmpfs", "shm") ||
+                        mount.startsWith("/snap/") ||
+                        mount.startsWith("/sys/") ||
+                        mount.startsWith("/proc/") ||
+                        mount.startsWith("/dev/"))
+            )
+                return@mapNotNull null
+            MountedVolume(
+                mount,
+                fields[1],
+                fields[2].toLongOrNull() ?: return@mapNotNull null,
+                fields[3].toLongOrNull() ?: return@mapNotNull null,
+                fields[4].toLongOrNull() ?: return@mapNotNull null,
+                fields[5].toFloatOrNull() ?: return@mapNotNull null,
+            )
+        }
+        .sortedWith(
+            compareByDescending<MountedVolume> { it.mount == "/" }
+                .thenByDescending { it.percent }
+                .thenBy { it.mount },
+        )
+        .toList()
+
+internal fun volumeSize(kib: Long): String {
+    val units = listOf("KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
+    var value = kib.toDouble()
+    var unit = 0
+    while (kotlin.math.abs(value) >= 1024 && unit < units.lastIndex) {
+        value /= 1024
+        unit++
+    }
+    return if (unit == 0) "$kib KiB"
+    else String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
+}
+
 internal data class AuditCheck(
     val title: String,
     val value: String,
